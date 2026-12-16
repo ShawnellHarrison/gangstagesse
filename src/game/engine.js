@@ -319,13 +319,24 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   // ---------- firing ----------
   function fire(px, py, isTouch) {
-    if (e.mode !== 'play') return;
+    if (e.mode !== 'play') {
+      // taps during the resume countdown still move the reticle so aiming never feels dead
+      if (e.mode === 'countdown') {
+        e.xh.x = px; e.xh.y = py + (isTouch ? e.xh.fingerOffsetY : 0); e.xh.visible = true;
+      }
+      return;
+    }
     audioOn();
     e.xh.style = xhStyle();
     const rawY = py;
     if (isTouch) py += e.xh.fingerOffsetY;
     const fever = e.buff && e.buff.kind === 'fever';
-    if (e.reloadT > 0 || (e.shells <= 0 && !fever)) { sfx.dry(); return; }
+    if (e.reloadT > 0 || (e.shells <= 0 && !fever)) {
+      sfx.dry();
+      e.pops.push({ text: e.reloadT > 0 ? 'RELOADING…' : 'OUT OF SHELLS', x: px, y: py - 30 * e.S, t: 0, color: '#F4F1E8', size: 16 });
+      triggerCrosshairShot(e.xh, px, rawY, !!isTouch, 'miss');
+      return;
+    }
     if (!fever) e.shells--;
     sfx.blast(); e.flash = 0.1; e.shake = 0.12;
     const save = getSave();
@@ -961,10 +972,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   });
   canvas.addEventListener('pointerleave', () => { e.aim = null; });
   window.addEventListener('resize', resize);
-  document.addEventListener('visibilitychange', () => { if (document.hidden && e.mode === 'play') mode('pause'); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && (e.mode === 'play' || e.mode === 'countdown')) mode('pause'); });
   window.addEventListener('keydown', ev => {
     if ((ev.key === 'Escape' || ev.key === 'p') && e.mode === 'play') mode('pause');
     else if (ev.key === 'Escape' && e.mode === 'pause') publicApi.resume();
+    else if (ev.key === ' ' && e.mode === 'play' && e.aim) { ev.preventDefault(); fire(e.aim.x, e.aim.y, false); }
   });
 
   resize();
