@@ -53,6 +53,14 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     canvas.width = Math.round(e.W * e.DPR); canvas.height = Math.round(e.H * e.DPR);
     e.S = Math.max(0.72, Math.min(1.35, Math.min(e.W, e.H * 0.75) / 400));
     layout(); rebuildLayers();
+    if (e.xh) { e.xh.x = Math.min(Math.max(e.xh.x, 0), e.W); e.xh.y = Math.min(Math.max(e.xh.y, 0), e.H); }
+  }
+
+  // park the crosshair in the middle of the sky so it's visible before the first tap
+  function centerCrosshair() {
+    e.xh.x = e.W / 2;
+    e.xh.y = (e.L.hudTop + e.L.skyBot) / 2;
+    e.xh.visible = true;
   }
 
   function rebuildLayers() {
@@ -820,7 +828,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       txt(e.banner.text, e.W / 2, e.H * 0.36, e.banner.short ? 36 : 44, '#FFC83D', -0.06, a);
       txt(e.banner.sub, e.W / 2, e.H * 0.36 + 42 * e.S, 18, '#F4F1E8', -0.06, a);
     }
-    if (e.mode === 'play' && e.xh.visible) drawCrosshair(ctx, e.xh, e.now);
+    if ((e.mode === 'play' || e.mode === 'countdown') && e.xh.visible) drawCrosshair(ctx, e.xh, e.now);
     if (e.mode === 'countdown') {
       const n = Math.ceil(e.cd / 0.4);
       txt(String(Math.max(1, n)), e.W / 2, e.H * 0.4, 90, '#FFC83D', -0.05, 0.95);
@@ -851,7 +859,10 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   const publicApi = {
     startGame() {
       e.score = 0; e.round = 0; e.streak = 0; e.bestMult = 1; e.respect = RESPECT_START; e.whiffs = 0; e.stageName = '';
+      const prev = e.xh;
       e.xh = createCrosshair(xhStyle());
+      if (prev && prev.visible) { e.xh.x = prev.x; e.xh.y = prev.y; } else centerCrosshair();
+      e.xh.visible = true;
       this.nextRound();
     },
     nextRound() {
@@ -955,23 +966,44 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   const rankPerk = i => ['Default reticle', 'Neon crosshair + snapback reticle', 'Chunky gold chain reticle + 808 bass boom', 'Golden shell reticle + low-rider pond scenery', 'Diamond grillz emblem + boombox blast'][i];
 
   // ---------- loop & input ----------
+  // Schedule the next frame first, and isolate update/draw, so one bad frame can never freeze
+  // the game (which used to leave no crosshair and no firing until a reload).
+  let frameErrors = 0;
   function frame(t) {
-    const dt = Math.min(0.05, (t - e.last) / 1000);
-    e.last = t;
-    update(dt);
-    draw();
     e.raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.05, Math.max(0, (t - e.last) / 1000));
+    e.last = t;
+    try { update(dt); } catch (err) { if (frameErrors++ < 5) console.error('[gangta] update failed', err); }
+    try { draw(); } catch (err) { if (frameErrors++ < 5) console.error('[gangta] draw failed', err); }
   }
 
-  canvas.addEventListener('pointerdown', ev => {
+  // ---------- input ----------
+  // Taps anywhere on the play field fire, even if a non-interactive layer (speech bubble, HUD
+  // panel, banner) sits on top of the canvas. Buttons, links, forms and menus keep their taps.
+  const INTERACTIVE = 'button, a, input, textarea, select, label, [role="button"], [role="tab"], .scr, .admin';
+  const inPlay = () => e.mode === 'play' || e.mode === 'countdown';
+  let lastFire = { id: -1, t: 0 };
+  function onPointerDown(ev) {
+    if (!inPlay()) return;
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
-    ev.preventDefault();
-    fire(ev.clientX, ev.clientY, ev.pointerType !== 'mouse');
-  });
+    const tgt = ev.target;
+    if (tgt !== canvas && tgt && tgt.closest && tgt.closest(INTERACTIVE)) return;
+    // the same physical tap can reach both listeners; fire once
+    if (ev.pointerId === lastFire.id && ev.timeStamp - lastFire.t < 30) return;
+    lastFire = { id: ev.pointerId, t: ev.timeStamp };
+    if (ev.cancelable) ev.preventDefault();
+    try { fire(ev.clientX, ev.clientY, ev.pointerType !== 'mouse'); }
+    catch (err) { console.error('[gangta] fire failed', err); }
+  }
+  canvas.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointerdown', ev => { if (ev.target !== canvas) onPointerDown(ev); }, { capture: true });
   canvas.addEventListener('pointermove', ev => {
     if (ev.pointerType === 'mouse') {
       e.aim = { x: ev.clientX, y: ev.clientY };
       e.xh.x = ev.clientX; e.xh.y = ev.clientY; e.xh.visible = true; e.xh.style = xhStyle();
+    } else if (ev.buttons || ev.pressure > 0) {
+      // dragging a finger slides the crosshair (lifted above the thumb) without firing
+      e.xh.x = ev.clientX; e.xh.y = ev.clientY + e.xh.fingerOffsetY; e.xh.visible = true;
     }
   });
   canvas.addEventListener('pointerleave', () => { e.aim = null; });
