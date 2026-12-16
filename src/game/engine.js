@@ -29,7 +29,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     boss: null, buff: null, taunt: null, banner: null, stageName: '',
     flash: 0, shake: 0, killTimes: [], lastMulti: -9, now: 0, ambientT: 0,
     aim: null, rs: null, hudKey: '', raf: 0, last: performance.now(),
-    xh: createCrosshair('default'), cd: 0, bossPending: false, bruiserPending: false,
+    xh: createCrosshair('default'), cd: 0, bossPending: false, bruiserPending: false, autoNextT: 0,
   };
 
   const xhStyle = () => XH_STYLES[rankIdx(getSave().life)];
@@ -52,6 +52,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.W = window.innerWidth; e.H = window.innerHeight;
     canvas.width = Math.round(e.W * e.DPR); canvas.height = Math.round(e.H * e.DPR);
     e.S = Math.max(0.72, Math.min(1.35, Math.min(e.W, e.H * 0.75) / 400));
+    if (!e.xh.visible && e.xh.x === 0 && e.xh.y === 0) { e.xh.x = e.W / 2; e.xh.y = e.H / 2; }
     layout(); rebuildLayers();
   }
 
@@ -62,7 +63,9 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   // ---------- spawning ----------
   function spawnGoose(type, idx, opts = {}) {
-    const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd });
+    // chaos scaling: geese fly 12% faster every level (capped so late game stays hittable)
+    const chaos = Math.pow(1.12, Math.min(e.round - 1, 8));
+    const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd * chaos });
     if (opts.squad) { g.squad = opts.squad; g.sqLead = !!opts.sqLead; }
     e.geese.push(g);
     return g;
@@ -81,7 +84,10 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     let n = e.round === 1
       ? (Math.random() < 0.5 ? 1 : 2)
       : (Math.random() < 0.25 ? 1 : Math.random() < 0.65 ? 2 : 3);
-    n = Math.min(n, left);
+    // concurrency cap grows with the level: 2 geese airborne at L1 up to 6 at L5+
+    const cap = Math.min(6, 1 + e.round);
+    const active = e.geese.filter(g => !g.ambient && g.state !== 'fall' && g.state !== 'gone').length + e.pend.length;
+    n = Math.min(n, left, Math.max(1, cap - active));
     const kinds = [];
     for (let i = 0; i < n; i++) kinds.push({ type: e.queue.shift(), idx: 10 - left + i });
     if (n === 1) {
@@ -590,25 +596,28 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.flash = Math.max(0, e.flash - dt); e.shake = Math.max(0, e.shake - dt);
     updateCrosshair(e.xh, dt, mult(e.streak), !!(e.buff && e.buff.kind === 'fever'));
     if (e.mode !== 'play') return;
-    if (!isBossRound()) {
+    if (!isBossRound() && e.autoNextT <= 0) {
       if (!e.geese.length && !e.pend.length && e.roundEndT <= 0) {
         const resolved = e.track.filter(t => t !== 'r').length;
         if (e.groupWait > 0) { e.groupWait -= dt; if (e.groupWait <= 0) spawnGroup(); }
-        else if (resolved >= 10) {
+        else if (resolved >= 10 && !e.rs.done) {
           e.roundEndT = 0.9;
           if (e.rs.hits === 10) { e.rs.perfect = 1; addPts(1000, e.W / 2, e.H * 0.35, 'BLOCK DOMINATION +1,000', '#FFC83D'); }
         } else {
           if (e.groupEsc > 0) showTaunt();
-          e.groupWait = e.groupEsc > 0 ? 2 : e.rushRound ? 0.25 : 0.6; e.groupEsc = 0;
+          const gap = Math.max(0.25, 0.6 * Math.pow(0.85, e.round - 1));
+          e.groupWait = e.groupEsc > 0 ? 2 : e.rushRound ? 0.25 : gap; e.groupEsc = 0;
         }
       }
     }
+    if (e.autoNextT > 0) { e.autoNextT -= dt; if (e.autoNextT <= 0) { e.autoNextT = 0; publicApi.nextRound(); } }
     if (e.roundEndT > 0) { e.roundEndT -= dt; if (e.roundEndT <= 0) endRound(); }
     pushHud();
   }
 
   function endRound() {
-    if (e.mode !== 'play') return;
+    if (e.mode !== 'play' || e.rs.done) return;
+    e.rs.done = true; e.roundEndT = 0;
     const bossR = isBossRound();
     const passed = bossR ? e.rs.boss === 1 : e.rs.hits >= needed();
     const save = getSave();
@@ -620,7 +629,10 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       return;
     }
     e.respect = Math.min(RESPECT_START, e.respect + 40);
-    mode('summary');
+    // boss wins and stage finishes stop for the full summary; everything else auto-advances
+    if (bossR || stageOf(e.round).to === e.round) { mode('summary'); return; }
+    e.banner = { text: 'LEVEL ' + (e.round + 1), sub: 'MORE GEESE · MORE CHAOS', t: 0, short: true };
+    e.autoNextT = 1.2;
   }
 
   const bOf = r => BOSSES[Math.min(BOSSES.length - 1, (r / 5 - 1) | 0)];
@@ -811,7 +823,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       txt(e.banner.text, e.W / 2, e.H * 0.36, e.banner.short ? 36 : 44, '#FFC83D', -0.06, a);
       txt(e.banner.sub, e.W / 2, e.H * 0.36 + 42 * e.S, 18, '#F4F1E8', -0.06, a);
     }
-    if (e.mode === 'play' && e.xh.visible) drawCrosshair(ctx, e.xh, e.now);
+    if ((e.mode === 'play' || e.mode === 'countdown') && e.xh.visible) drawCrosshair(ctx, e.xh, e.now);
     if (e.mode === 'countdown') {
       const n = Math.ceil(e.cd / 0.4);
       txt(String(Math.max(1, n)), e.W / 2, e.H * 0.4, 90, '#FFC83D', -0.05, 0.95);
@@ -843,12 +855,14 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     startGame() {
       e.score = 0; e.round = 0; e.streak = 0; e.bestMult = 1; e.respect = RESPECT_START; e.whiffs = 0; e.stageName = '';
       e.xh = createCrosshair(xhStyle());
+      e.xh.x = e.W / 2; e.xh.y = e.H / 2; e.xh.visible = true;
       this.nextRound();
     },
     nextRound() {
       e.round++;
+      e.autoNextT = 0;
       if (stageOf(e.round).theme !== e.themeName) rebuildLayers();
-      e.rs = { kills: { hustler: 0, speedster: 0, armored: 0, enforcer: 0 }, armor: 0, juke: 0, multi: 0, perfect: 0, boss: 0, bruiser: 0, squads: 0, pts: 0, hits: 0, startLife: getSave().life };
+      e.rs = { kills: { hustler: 0, speedster: 0, armored: 0, enforcer: 0 }, armor: 0, juke: 0, multi: 0, perfect: 0, boss: 0, bruiser: 0, squads: 0, pts: 0, hits: 0, done: false, startLife: getSave().life };
       e.squads = {};
       e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
       e.taunt = null; e.boss = null; e.buff = null;
@@ -864,14 +878,15 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         const st = stageOf(e.round);
         const stageStart = e.round === st.from;
         e.rushRound = !isBossRound() && e.round % 3 !== 0 && e.round >= st.from + 2 && Math.random() < 0.25;
-        e.groupWait = e.rushRound ? 0.35 : 1.2;
+        // spawn pressure: intervals shrink 15% per level, floor 0.25s
+        e.groupWait = e.rushRound ? 0.35 : Math.max(0.25, 1.2 * Math.pow(0.85, e.round - 1));
         if (e.round % 3 === 0) {
           setTimeout(() => { if (e.mode === 'play' && e.round % 3 === 0 && !e.bruiser) { e.bruiserPending = true; spawnBruiser(); } }, 1600);
         }
       }
       e.stageName = stageOf(e.round).name;
       e.banner = {
-        text: isBossRound() ? 'BOSS WAVE' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'ROUND ' + e.round,
+        text: isBossRound() ? 'BOSS WAVE' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
         sub: isBossRound() ? bb.name
           : e.rushRound ? 'THEY SMELL CRUMBS — MOVE FAST'
           : e.round % 3 === 0 ? 'BRUISER INBOUND · +3,000'
@@ -899,7 +914,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     },
     goTitle() {
       e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
-      e.boss = null; e.taunt = null; e.banner = null; e.buff = null; e.overWhy = null;
+      e.boss = null; e.taunt = null; e.banner = null; e.buff = null; e.overWhy = null; e.autoNextT = 0;
       mode('title');
     },
     fire,
@@ -965,10 +980,9 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     fire(ev.clientX, ev.clientY, ev.pointerType !== 'mouse');
   });
   canvas.addEventListener('pointermove', ev => {
-    if (ev.pointerType === 'mouse') {
-      e.aim = { x: ev.clientX, y: ev.clientY };
-      e.xh.x = ev.clientX; e.xh.y = ev.clientY; e.xh.visible = true; e.xh.style = xhStyle();
-    }
+    e.aim = { x: ev.clientX, y: ev.clientY };
+    const lift = ev.pointerType !== 'mouse' ? e.xh.fingerOffsetY : 0;
+    e.xh.x = ev.clientX; e.xh.y = ev.clientY + lift; e.xh.visible = true; e.xh.style = xhStyle();
   });
   canvas.addEventListener('pointerleave', () => { e.aim = null; });
   window.addEventListener('resize', resize);
