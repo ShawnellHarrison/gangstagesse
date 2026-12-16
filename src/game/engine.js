@@ -29,7 +29,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     boss: null, buff: null, taunt: null, banner: null, stageName: '',
     flash: 0, shake: 0, killTimes: [], lastMulti: -9, now: 0, ambientT: 0,
     aim: null, rs: null, hudKey: '', raf: 0, last: performance.now(),
-    xh: createCrosshair('default'), cd: 0, bossPending: false, bruiserPending: false,
+    xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0,
   };
 
   const xhStyle = () => XH_STYLES[rankIdx(getSave().life)];
@@ -62,7 +62,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   // ---------- spawning ----------
   function spawnGoose(type, idx, opts = {}) {
-    const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd });
+    const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, idx, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd });
     e.geese.push(g);
     return g;
   }
@@ -99,7 +99,6 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   function spawnBoss() {
     const cfg = BOSSES[Math.min(BOSSES.length - 1, (e.round / 5 - 1) | 0)];
-    e.bossPending = false;
     const per = 4 + Math.floor(e.round / 10) * 2;
     e.boss = {
       cfg, x: -120, y: e.H * 0.28, t: 0, stage: 0, per, shp: per, total: per * 3,
@@ -114,7 +113,6 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   }
 
   function spawnBruiser() {
-    e.bruiserPending = false;
     const fromL = Math.random() < 0.5;
     e.bruiser = {
       x: fromL ? -140 : e.W + 140, y: e.L.hudTop + (e.L.skyBot - e.L.hudTop) * rand(0.3, 0.5),
@@ -142,7 +140,6 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       e.pops.push({ text: 'BRUISER -1', x: px, y: py - 24 * e.S, t: 0, color: '#FFE08A', size: 18 });
       return;
     }
-    e.streak++; e.bestMult = Math.max(e.bestMult, mult(e.streak)); e.missRun = 0;
     for (let i = 0; i < 26; i++) e.parts.push({ k: 'gold', x: b.x, y: b.y, vx: rand(-340, 340) * e.S, vy: rand(-340, 160) * e.S, t: 0, life: 1 });
     e.pops.push({ text: 'BRUISER DOWN +' + fmt(3000), x: b.x, y: b.y - 40 * e.S, t: 0, color: '#FFC83D', size: 24 });
     e.rs.bruiser = 1; addPts(3000, b.x, b.y - 40 * e.S, null, '#FFC83D');
@@ -215,12 +212,14 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.groupEsc++;
     if (!isBossRound()) {
       e.respect = Math.max(0, e.respect - RESPECT_ESCAPE);
-      e.pops.push({ text: '-' + RESPECT_ESCAPE + ' RESPECT', x: g.x, y: g.y, t: 0, color: '#FF4D4D', size: 16 });
+      e.pops.push({ text: '-' + RESPECT_ESCAPE + ' RESPECT', x: g.x, y: Math.max(e.L.hudTop + 30, g.y), t: 0, color: '#FF4D4D', size: 16 });
+      if (e.respect <= 0 && e.mode === 'play') gameOver('The block turned on you. Respect hit zero.');
     }
   }
 
-  function showTaunt() {
-    if (!e.taunt) {
+  function showTaunt(force) {
+    if (!e.taunt && (force || e.tauntCd <= 0)) {
+      e.tauntCd = 5;
       e.taunt = { t: 0, dur: 2.1, line: pick(BARKS.taunt) };
       sfx.laugh(); sfx.bark('taunt');
     }
@@ -300,6 +299,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       }
     }
     if (hit) {
+      buzz(18);
       e.streak += hit; e.missRun = 0;
       if (!fever) e.shells = Math.min(3, e.shells + 1);
       e.bestMult = Math.max(e.bestMult, mult(e.streak));
@@ -317,7 +317,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       // high-stakes whiff: -250 points and Respect damage
       e.score = Math.max(0, e.score - WHIFF_PENALTY); e.rs.pts = Math.max(0, e.rs.pts - WHIFF_PENALTY); e.whiffs++;
       e.pops.push({ text: '-' + WHIFF_PENALTY + ' WHIFF', x: px, y: py + 8 * e.S, t: 0, color: '#FF4D4D', size: 18 });
-      sfx.whiff();
+      sfx.whiff(); buzz([30, 40, 30]);
       e.streak = 0; e.missRun++;
       if (!isBossRound()) {
         e.respect = Math.max(0, e.respect - RESPECT_WHIFF);
@@ -333,20 +333,23 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   function noise_burst() { sfx.boom(); }
 
+  function buzz(pattern) {
+    try { if (navigator.vibrate) navigator.vibrate(pattern); } catch { /* vibration unsupported */ }
+  }
+
   function hitBoss(x, y) {
     const b = e.boss, st = STAGES[b.stage];
     b.shp--; b.done++; b.hitT = 0.15; sfx.armor();
     for (let i = 0; i < 6; i++) e.parts.push({ k: 'spark', x, y, vx: rand(-180, 180) * e.S, vy: rand(-180, 100) * e.S, t: 0, life: 0.35 });
     if (b.shp > 0) { e.pops.push({ text: st[1] + ' -1', x, y: y - 20 * e.S, t: 0, color: '#FFE08A', size: 16 }); return; }
     b.stage++; b.shp = b.per;
-    e.bossPending = false;
     if (b.stage < 3) {
       e.pops.push({ text: st[1] + ' BROKEN!', x, y: y - 30 * e.S, t: 0, color: '#FFC83D', size: 22 });
       e.shake = 0.2;
       for (let i = 0; i < 12; i++) e.parts.push({ k: st[0] === 'chain' ? 'silver' : 'shard', x, y, vx: rand(-260, 260) * e.S, vy: rand(-260, 80) * e.S, t: 0, life: 0.9 });
       return;
     }
-    b.dead = true; b.vy = -120 * e.S; e.rs.boss = 1; sfx.boom(); e.flash = 0.35; e.shake = 0.4; e.bombs = [];
+    b.dead = true; b.vy = -120 * e.S; e.rs.boss = 1; sfx.boom(); buzz([60, 40, 120]); e.flash = 0.35; e.shake = 0.4; e.bombs = [];
     for (let i = 0; i < 40; i++) e.parts.push({ k: 'gold', x: b.x, y: b.y, vx: rand(-380, 380) * e.S, vy: rand(-380, 200) * e.S, t: 0, life: 1.1 });
     addPts(TYPES.boss.pts, b.x, b.y - 60 * e.S, 'BOSS TAKEDOWN +' + fmt(TYPES.boss.pts), '#FFC83D');
     e.roundEndT = 1.6;
@@ -442,7 +445,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       if (b.y < -220) { e.boss = null; gameOver(b.cfg.name.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) + ' got away with the crumbs.'); }
       return;
     }
-    const tx = e.W / 2 + Math.sin(b.t * 0.7) * e.W * 0.3;
+    const reach = Math.max(0, Math.min(e.W * 0.3, e.W / 2 - 78 * e.S * 1.8)); // keep the head and weak spots on screen
+    const tx = e.W / 2 + Math.sin(b.t * 0.7) * reach;
     const ty = e.L.hudTop + (e.L.skyBot - e.L.hudTop) * 0.42 + Math.sin(b.t * 1.3) * (e.L.skyBot - e.L.hudTop) * 0.18;
     b.dir = Math.cos(b.t * 0.7) >= 0 ? 1 : -1;
     b.x += (tx - b.x) * Math.min(1, dt * 3);
@@ -474,6 +478,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       }
     }
     if (e.reloadT > 0) { e.reloadT -= dt; if (e.reloadT <= 0) { e.reloadT = 0; e.shells = 3; sfx.reload(); } }
+    e.tauntCd = Math.max(0, e.tauntCd - dt);
+    if (e.mode === 'play') {
+      if (e.bossT > 0) { e.bossT -= dt; if (e.bossT <= 0 && isBossRound() && !e.boss) spawnBoss(); }
+      if (e.bruiserT > 0) { e.bruiserT -= dt; if (e.bruiserT <= 0 && !e.bruiser) spawnBruiser(); }
+    }
     if (e.buff) { e.buff.t -= dt; if (e.buff.t <= 0) e.buff = null; }
     if (e.banner) { e.banner.t += dt; if (e.banner.t > 1.8) e.banner = null; }
     if (e.taunt) { e.taunt.t += dt; if (e.taunt.t > e.taunt.dur) e.taunt = null; }
@@ -770,8 +779,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       e.track = new Array(10).fill('r');
       const bb = bOf(e.round);
       if (isBossRound()) {
-        e.queue = []; e.groupWait = 99;
-        setTimeout(() => { if (e.mode === 'play' && isBossRound() && !e.boss) { e.bossPending = true; spawnBoss(); } }, 1300);
+        e.queue = []; e.groupWait = 99; e.rushRound = false; e.bossT = 1.3; e.bruiserT = 0;
       } else {
         e.queue = [];
         for (let i = 0; i < 10; i++) e.queue.push(pickType(e.round));
@@ -779,9 +787,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         const stageStart = e.round === st.from;
         e.rushRound = !isBossRound() && e.round % 3 !== 0 && e.round >= st.from + 2 && Math.random() < 0.25;
         e.groupWait = e.rushRound ? 0.35 : 1.2;
-        if (e.round % 3 === 0) {
-          setTimeout(() => { if (e.mode === 'play' && e.round % 3 === 0 && !e.bruiser) { e.bruiserPending = true; spawnBruiser(); } }, 1600);
-        }
+        e.bossT = 0;
+        e.bruiserT = e.round % 3 === 0 ? 1.6 : 0;
       }
       e.stageName = stageOf(e.round).name;
       e.banner = {
@@ -799,19 +806,16 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     resume() {
       if (e.mode !== 'pause') return;
       e.last = performance.now();
-      // reschedule ambush timers that were frozen mid-wait
-      if (isBossRound() && e.bossPending && !e.boss) {
-        e.bossPending = false;
-        setTimeout(() => { if (e.mode === 'play' && isBossRound() && !e.boss) spawnBoss(); }, 800);
-      }
-      if (!isBossRound() && e.bruiserPending && !e.bruiser) {
-        e.bruiserPending = false;
-        setTimeout(() => { if (e.mode === 'play' && !e.bruiser && e.round % 3 === 0) spawnBruiser(); }, 800);
-      }
       e.cd = 1.2;
       mode('countdown');
     },
     goTitle() {
+      if (e.rs && !e.rs.counted && (e.mode === 'pause' || e.mode === 'play' || e.mode === 'countdown')) {
+        const save = getSave(); save.life += Math.max(0, e.rs.pts); e.rs.counted = true;
+        if (e.score > save.high) save.high = e.score;
+        storeSave(save);
+      }
+      e.bossT = 0; e.bruiserT = 0; e.taunt = null;
       e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
       e.boss = null; e.taunt = null; e.banner = null; e.buff = null; e.overWhy = null;
       mode('title');

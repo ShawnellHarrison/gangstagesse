@@ -21,7 +21,7 @@ export function TopBar({ hud, save, onPause, onMusic }) {
       <div className="pane">
         <div>
           <div className="disp score" style={hud.fever ? { color: '#FFE14D' } : null}>{fmt(hud.score)}</div>
-          <div className="sub">MULT {hud.mult}x · ROUND {hud.round}{hud.stage ? ` · ${hud.stage}` : ''}</div>
+          <div className="sub">MULT {hud.mult}x · ROUND {hud.round}{hud.stage ? <span className="stg"> · {hud.stage}</span> : null}</div>
         </div>
         <div className="r">
           <span className="hi">HIGH {fmt(Math.max(save.high, hud.score))}</span>
@@ -33,18 +33,20 @@ export function TopBar({ hud, save, onPause, onMusic }) {
 }
 
 export function BottomTray({ hud }) {
-  const pct = hud.reloading > 0 ? hud.reloading * 100 : hud.fever ? 100 : (hud.shells / 3) * 100;
+  const low = hud.respect <= 30;
+  const reloading = hud.reloading > 0;
+  const filled = i => hud.fever || (reloading ? i < Math.floor(hud.reloading * 3 + 0.0001) : i < hud.shells);
   return (
     <div className="tray">
       <div className="tin">
         <div className="row">
-          <div className="shells" aria-label={`${hud.shells} of 3 shells`}>
-            <span className="lab">SHELLS</span>
-            <span className="ss">{[0, 1, 2].map(i => <Shell key={i} on={hud.fever || i < hud.shells} />)}</span>
+          <div className="shells" aria-label={reloading ? 'Reloading' : `${hud.shells} of 3 shells`}>
+            <span className="lab" style={reloading ? { color: 'var(--soft)' } : null}>{reloading ? 'RELOAD' : hud.fever ? 'FEVER' : 'SHELLS'}</span>
+            <span className="ss">{[0, 1, 2].map(i => <Shell key={i} on={filled(i)} />)}</span>
           </div>
-          <div className="rl">
-            <span className="lab" style={hud.respect <= 30 ? { color: '#FF4D4D' } : null}>RESPECT {hud.respect}%</span>
-            <i><b style={{ width: pct + '%', background: hud.respect <= 30 ? '#FF4D4D' : '#FFC83D' }} /></i>
+          <div className="rl" role="meter" aria-label="Respect" aria-valuemin={0} aria-valuemax={100} aria-valuenow={hud.respect}>
+            <span className={'lab' + (low ? ' warn' : '')}>RESPECT {hud.respect}%</span>
+            <i style={low ? { borderColor: '#FF4D4D' } : null}><b style={{ width: Math.max(0, Math.min(100, hud.respect)) + '%', background: low ? '#FF4D4D' : '#FFC83D' }} /></i>
           </div>
         </div>
         <div className="row">
@@ -78,7 +80,12 @@ export function TitleScreen({ save, onPlay, onGuide, onMusic }) {
           <i><svg width="18" height="18" viewBox="0 0 24 24" fill="#1A1633" aria-hidden="true"><path d="M3 18h18l-2-10-5 4-2-7-2 7-5-4z" /></svg></i>
           <div><div className="k">RANK</div><div className="disp" style={{ fontSize: 13, color: 'var(--gold)', lineHeight: 1.1 }}>{RANKS[ri].name.toUpperCase()}</div></div>
         </div>
-        <button className="ib" onClick={onMusic} aria-label="Toggle music">♪</button>
+        <button className="ib" onClick={onMusic} aria-label={save.music ? 'Mute the beat' : 'Play the beat'} aria-pressed={save.music}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 9h4l5-4v14l-5-4H4z" />
+            {save.music ? <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" /> : <path d="M16 9l5 6M21 9l-5 6" />}
+          </svg>
+        </button>
       </div>
       <div className="logo">
         <h1>GANGTA<br />GEESE</h1>
@@ -131,10 +138,11 @@ export function TitleScreen({ save, onPlay, onGuide, onMusic }) {
 
 const GUIDE = [
   ['hustler', 'Sidewalk Hustler', 'Brake-hops, 90-degree jukes, smoke-puff fakes.', '500'],
-  ['speedster', 'Tracksuit Speedster', 'Serpentine dash with barrel rolls. Untouchable mid-roll.', '900'],
-  ['armored', 'Armored Mallard', 'Tap 1 shatters the armor. Tap 2 before it dives away.', '1,200'],
-  ['enforcer', 'Shades Enforcer', 'Deflects head-on shots while dashing. Hit from behind or double-tap to stagger.', '1,500'],
-  ['boss', 'Swan Don & Officer Gravy', 'Bosses every 5th round. Break shades, chain, jacket. Skip the crumb bombs.', '10,000'],
+  ['speedster', 'Tracksuit Speedster', 'Serpentine dash with barrel rolls. Untouchable mid-roll. Shows up from round 2.', '900'],
+  ['armored', 'Armored Mallard', 'Tap 1 shatters the armor. Tap 2 before it dives away. From round 4.', '1,200'],
+  ['enforcer', 'Shades Enforcer', 'Deflects head-on shots while dashing. Hit from behind or double-tap to stagger. From round 6.', '1,500'],
+  ['armored', 'The Bruiser', 'Bounty rounds (every 3rd). Giant armored goose crossing the sky. 3 hits before he escapes.', '3,000'],
+  ['boss', 'Swan Don, Officer Gravy & Mama Crumbs', 'Stage bosses every 5th round. Break shades, then chain, then jacket. Skip the crumb bombs.', '10,000'],
 ];
 
 function guideIcon(k) {
@@ -164,7 +172,7 @@ export function GuideScreen({ onClose }) {
         <h2 className="disp" style={{ fontSize: 26, color: 'var(--gold)' }}>FLOCK GUIDE</h2>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {GUIDE.map(([k, n, d, p]) => (
-            <div className="en" key={k}>{guideIcon(k)}<div><b>{n}</b><span>{d}</span></div><em>{p}</em></div>
+            <div className="en" key={n}>{guideIcon(k)}<div><b>{n}</b><span>{d}</span></div><em>{p}</em></div>
           ))}
         </div>
         <div className="disp" style={{ fontSize: 13, color: 'var(--pink)' }}>POWER-UPS · WINGED GOLDEN CRUMBS</div>
@@ -174,10 +182,12 @@ export function GuideScreen({ onClose }) {
           <div><b>SHELL FEVER</b>Unlimited shells, 2x points, 5s</div>
         </div>
         <div className="box" style={{ fontSize: 13, lineHeight: 1.45 }}>
-          3 crumb shells. A hit refunds one; a whiff costs <b style={{ color: '#FF4D4D' }}>-250 pts</b> and Respect.
-          Miss or let geese escape and Respect drains — at <b style={{ color: '#FF4D4D' }}>0%</b> the run is over.
-          Hit {6}–{8} of 10 to clear a round, all 10 for Block Domination (+1,000).
+          3 crumb shells. A hit refunds one; a whiff costs <b style={{ color: '#FF4D4D' }}>-250 pts</b> and 8% Respect.
+          Every goose that escapes costs 15% more. Clearing a round wins back 40%. At <b style={{ color: '#FF4D4D' }}>0%</b> the run is over.
+          Hit 6 of 10 to clear early rounds, 7 from round 5 and 8 from round 9; all 10 is Block Domination (+1,000).
           Streaks build your multiplier: 2x at a 2-hit streak, up to a <b style={{ color: 'var(--gold)' }}>10x</b> payday.
+          Watch for <b style={{ color: 'var(--pink)' }}>Flock Rush</b> rounds: faster geese, no breathers.
+          4 stages, 20 rounds.
         </div>
         <button className="btn" onClick={onClose}>GOT IT</button>
       </div>
