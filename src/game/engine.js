@@ -63,7 +63,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   // ---------- spawning ----------
   function spawnGoose(type, idx, opts = {}) {
     const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd });
-    if (opts.squad) g.squad = opts.squad;
+    if (opts.squad) { g.squad = opts.squad; g.sqLead = !!opts.sqLead; }
     e.geese.push(g);
     return g;
   }
@@ -94,9 +94,18 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     } else {
       const squad = SQUAD_NAMES[Math.floor(Math.random() * SQUAD_NAMES.length)];
       const sid = 'sq' + Math.floor(Math.random() * 1e9);
-      kinds.forEach((k, i) => e.pend.push({ ...k, at: 0, opts: { x: e.W * (0.2 + 0.3 * i), lean: (i - 1) * 0.5 + rand(-0.15, 0.15), side: i % 2 ? -1 : 1, bark: i === 1, squad: sid } }));
-      e.squads[sid] = { name: squad.name, sub: squad.sub, size: 3, killed: 0, escaped: 0, paid: false, at: e.now };
-      e.banner = { text: 'AMBUSH!', sub: squad.name + ' · 3-GOOSE SQUAD', t: 0.6, short: true };
+      const fromL = Math.random() < 0.5;
+      kinds.forEach((k, i) => e.pend.push({
+        ...k, at: i * 0.35, squad, sid,
+        opts: {
+          x: e.W * (0.2 + 0.3 * i), lean: (i - 1) * 0.5 + rand(-0.1, 0.1),
+          side: i % 2 ? -1 : 1, bark: i === 1, squad: sid, sqLead: i === 0,
+          spdMult: 1.3 + e.round * 0.02,
+        },
+      }));
+      e.squads[sid] = { name: squad.name, sub: squad.sub, size: 3, killed: 0, escaped: 0, paid: false, at: e.now, fromL };
+      e.banner = { text: 'AMBUSH!', sub: squad.name + ' · 3-GOOSE SQUAD · WIPE = +2,500', t: 0.9, short: true };
+      sfx.bark('taunt');
     }
     e.groupEsc = 0;
     if (e.round >= 2 && Math.random() < 0.3) {
@@ -113,11 +122,24 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     const sq = g.squad && e.squads[g.squad];
     if (!sq || sq.paid) return;
     sq.killed++;
+    const alive = sq.size - sq.killed - sq.escaped;
+    if (alive > 0) {
+      // squadmates enrage: faster, worth more, taunt the player
+      e.geese.forEach(o => {
+        if (o.squad === g.squad && o.state !== 'fall' && o.state !== 'gone') {
+          o.sp *= 1.35; o.rage = true; o.nextMove = 0;
+          bark(o, 'juke', true);
+          e.pops.push({ text: 'SQUAD RAGE!', x: o.x, y: o.y - 40 * e.S, t: 0, color: '#FF6FB5', size: 16 });
+        }
+      });
+    }
     if (sq.killed >= sq.size && !sq.escaped) {
       sq.paid = true;
       e.rs.squads = (e.rs.squads || 0) + 1;
-      addPts(1500, g.x, g.y - 50 * e.S, 'SQUAD WIPED ' + sq.name + ' +1,500', '#FF6FB5');
-      sfx.pickup();
+      addPts(2500, g.x, g.y - 50 * e.S, 'SQUAD WIPED ' + sq.name + ' +2,500', '#FF6FB5');
+      for (let i = 0; i < 30; i++) e.parts.push({ k: 'gold', x: g.x, y: g.y, vx: rand(-320, 320) * e.S, vy: rand(-320, 140) * e.S, t: 0, life: 1 });
+      e.flash = 0.22; e.shake = 0.3; sfx.boom(); sfx.pickup();
+      e.rings.push({ x: g.x, y: g.y, t: 0 });
     }
   }
 
@@ -126,6 +148,24 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     if (!sq || sq.paid) return;
     sq.escaped++;
     if (sq.escaped >= sq.size) e.squads[g.squad] = null;
+  }
+
+  function squadFormation(g, dt) {
+    if (!g.squad || g.state !== 'fly' || g.type === 'speedster' || g.type === 'enforcer') return;
+    const sq = e.squads[g.squad];
+    if (!sq || sq.paid) return;
+    const mates = e.geese.filter(o => o.squad === g.squad && o.state === 'fly');
+    if (mates.length < 2) return;
+    const lead = mates.find(o => o.sqLead) || mates[0];
+    if (g !== lead) {
+      // flock behavior: trail the leader with weave offsets
+      const slot = (mates.indexOf(g)) * 0.5 + Math.sin(e.now * 4 + mates.indexOf(g) * 2.1) * 0.25;
+      const tx = lead.x - lead.dir * (30 + slot * 46) * e.S;
+      const ty = lead.y + Math.sin(e.now * 3.2 + mates.indexOf(g) * 2.6) * 26 * e.S;
+      g.vx += (Math.sign(tx - g.x) * 0.9 - g.vx) * Math.min(1, dt * 2.4);
+      g.vy += (Math.max(-0.8, Math.min(0.8, (ty - g.y) / (90 * e.S))) - g.vy) * Math.min(1, dt * 2.4);
+      if (g.rage) { g.vx += (Math.random() - 0.5) * dt * 6; g.vy += (Math.random() - 0.5) * dt * 6; }
+    }
   }
 
   function spawnBoss() {
@@ -412,6 +452,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   function moveGoose(g, dt, boostV) {
     g.t += dt; g.ph += dt * (g.type === 'speedster' ? 20 : 13);
     if (g.flipT != null) { g.flipT -= dt; if (g.flipT <= 0) g.flipT = null; }
+    squadFormation(g, dt);
     if (g.state === 'fall') { g.vy += 900 * e.S * dt; g.y += g.vy * dt; g.rot += dt * 7 * g.dir; if (g.y > e.H + 80) g.state = 'gone'; return; }
     g.juke = Math.max(0, g.juke - dt);
     if (g.roll > 0) { g.roll = Math.max(0, g.roll - dt); const p = 0.5 - g.roll; g.iframe = p > 0.17 && p < 0.33 ? 1 : 0; } else g.iframe = 0;
@@ -864,7 +905,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         base += p;
         if (c || (t === 'armored' && e.rs.armor) || (!bossR && t === 'hustler')) rows.push([TYPES[t].name, c, p]);
       });
-      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Squad wipe', e.rs.squads, 1500], ['Bruiser bounty', e.rs.bruiser, 3000], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts]]
+      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Squad wipe', e.rs.squads, 2500], ['Bruiser bounty', e.rs.bruiser, 3000], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts]]
         .forEach(([n, c, v]) => { if (c) { rows.push([n, c, c * v]); base += c * v; } });
       const heat = Math.max(0, e.rs.pts - base);
       if (heat > 0) rows.push(['Street Heat & fever bonus', e.bestMult.toFixed(1) + 'x', heat]);
