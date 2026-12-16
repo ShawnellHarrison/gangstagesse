@@ -16,8 +16,13 @@ export function loadSave() {
   return { high: 0, life: 0, music: true };
 }
 
+const listeners = new Set();
+// Called after every local save (used to sync progress to the player's account).
+export function onSaveStored(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
 export function storeSave(save) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* storage unavailable */ }
+  listeners.forEach(fn => { try { fn(save); } catch { /* listener failed */ } });
 }
 
 export function rankIdx(life) {
