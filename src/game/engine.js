@@ -25,7 +25,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     respect: RESPECT_START, whiffs: 0,
     geese: [], pend: [], carriers: [], bombs: [], smokes: [], parts: [], pops: [], bruiser: null,
     bursts: [], trails: [], bubbles: [], rings: [],
-    track: [], queue: [], groupEsc: 0, groupWait: 0, roundEndT: 0,
+    track: [], queue: [], groupEsc: 0, groupWait: 0, roundEndT: 0, squads: {},
     boss: null, buff: null, taunt: null, banner: null, stageName: '',
     flash: 0, shake: 0, killTimes: [], lastMulti: -9, now: 0, ambientT: 0,
     aim: null, rs: null, hudKey: '', raf: 0, last: performance.now(),
@@ -63,9 +63,18 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   // ---------- spawning ----------
   function spawnGoose(type, idx, opts = {}) {
     const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd });
+    if (opts.squad) g.squad = opts.squad;
     e.geese.push(g);
     return g;
   }
+
+  const SQUAD_NAMES = [
+    { name: 'THE REED BOYZ', sub: 'NO WITNESSES' },
+    { name: 'POND MAFIA', sub: 'SQUAD UP, ROLL OUT' },
+    { name: 'CRUMB SQUAD', sub: 'SNACK AND VIOLENCE' },
+    { name: 'THE FEATHER THREE', sub: 'CATCH US IF YOU CAN' },
+    { name: 'GEESE GONE WILD', sub: 'CHAOS INCOMING' },
+  ];
 
   function spawnGroup() {
     const left = e.queue.length;
@@ -83,8 +92,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         e.pend.push({ ...k, at: i * 0.15, opts: { x: e.W * (i ? 0.85 : 0.15), lean: s * rand(0.55, 0.75), side: s, bark: i === 0 } });
       });
     } else {
-      kinds.forEach((k, i) => e.pend.push({ ...k, at: 0, opts: { x: e.W * (0.2 + 0.3 * i), lean: (i - 1) * 0.5 + rand(-0.15, 0.15), side: i % 2 ? -1 : 1, bark: i === 1 } }));
-      e.banner = { text: 'AMBUSH!', sub: 'TRIO INCOMING', t: 0.6, short: true };
+      const squad = SQUAD_NAMES[Math.floor(Math.random() * SQUAD_NAMES.length)];
+      const sid = 'sq' + Math.floor(Math.random() * 1e9);
+      kinds.forEach((k, i) => e.pend.push({ ...k, at: 0, opts: { x: e.W * (0.2 + 0.3 * i), lean: (i - 1) * 0.5 + rand(-0.15, 0.15), side: i % 2 ? -1 : 1, bark: i === 1, squad: sid } }));
+      e.squads[sid] = { name: squad.name, sub: squad.sub, size: 3, killed: 0, escaped: 0, paid: false, at: e.now };
+      e.banner = { text: 'AMBUSH!', sub: squad.name + ' · 3-GOOSE SQUAD', t: 0.6, short: true };
     }
     e.groupEsc = 0;
     if (e.round >= 2 && Math.random() < 0.3) {
@@ -95,6 +107,25 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         t: 0, dx: (fromL ? 1 : -1) * Math.min(e.W, e.H) * 0.3 * 0.55,
       });
     }
+  }
+
+  function squadKill(g) {
+    const sq = g.squad && e.squads[g.squad];
+    if (!sq || sq.paid) return;
+    sq.killed++;
+    if (sq.killed >= sq.size && !sq.escaped) {
+      sq.paid = true;
+      e.rs.squads = (e.rs.squads || 0) + 1;
+      addPts(1500, g.x, g.y - 50 * e.S, 'SQUAD WIPED ' + sq.name + ' +1,500', '#FF6FB5');
+      sfx.pickup();
+    }
+  }
+
+  function squadEscape(g) {
+    const sq = g.squad && e.squads[g.squad];
+    if (!sq || sq.paid) return;
+    sq.escaped++;
+    if (sq.escaped >= sq.size) e.squads[g.squad] = null;
   }
 
   function spawnBoss() {
@@ -184,6 +215,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     const p = Math.round(TYPES[g.type].pts * mult(e.streak) * (e.buff && e.buff.kind === 'fever' ? 2 : 1));
     addPts(p, g.x, g.y - 30 * e.S);
     e.rs.kills[g.type]++; e.rs.hits++;
+    squadKill(g);
     if (g.idx >= 0) { e.track[g.idx] = 'h'; }
     e.bubbles = e.bubbles.filter(b => b.g !== g);
     if (juked) { e.rs.juke++; addPts(150, g.x, g.y + 18 * e.S, 'JUKE INTERCEPT! +150', '#7FD3E8'); }
@@ -211,6 +243,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     g.state = 'gone';
     e.bubbles = e.bubbles.filter(b => b.g !== g);
     if (g.ambient) return;
+    squadEscape(g);
     if (g.idx >= 0) e.track[g.idx] = 'm';
     e.groupEsc++;
     if (!isBossRound()) {
@@ -763,7 +796,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     nextRound() {
       e.round++;
       if (stageOf(e.round).theme !== e.themeName) rebuildLayers();
-      e.rs = { kills: { hustler: 0, speedster: 0, armored: 0, enforcer: 0 }, armor: 0, juke: 0, multi: 0, perfect: 0, boss: 0, bruiser: 0, pts: 0, hits: 0, startLife: getSave().life };
+      e.rs = { kills: { hustler: 0, speedster: 0, armored: 0, enforcer: 0 }, armor: 0, juke: 0, multi: 0, perfect: 0, boss: 0, bruiser: 0, squads: 0, pts: 0, hits: 0, startLife: getSave().life };
+      e.squads = {};
       e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
       e.taunt = null; e.boss = null; e.buff = null;
       e.shells = 3; e.reloadT = 0; e.missRun = 0; e.roundEndT = 0; e.bestMult = mult(e.streak);
@@ -830,7 +864,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         base += p;
         if (c || (t === 'armored' && e.rs.armor) || (!bossR && t === 'hustler')) rows.push([TYPES[t].name, c, p]);
       });
-      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Bruiser bounty', e.rs.bruiser, 3000], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts]]
+      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Squad wipe', e.rs.squads, 1500], ['Bruiser bounty', e.rs.bruiser, 3000], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts]]
         .forEach(([n, c, v]) => { if (c) { rows.push([n, c, c * v]); base += c * v; } });
       const heat = Math.max(0, e.rs.pts - base);
       if (heat > 0) rows.push(['Street Heat & fever bonus', e.bestMult.toFixed(1) + 'x', heat]);
