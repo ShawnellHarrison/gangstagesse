@@ -1,5 +1,6 @@
 import { RANKS, fmt } from '../game/save.js';
 import { TYPES, BOSSES } from '../game/types.js';
+import { cfg } from '../game/settings.js';
 
 const gooseIcon = (fill, label) => (
   <svg role="img" aria-label={label} width="20" height="20" viewBox="0 0 26 26">
@@ -69,7 +70,7 @@ function Shell({ on }) {
   );
 }
 
-export function TitleScreen({ save, onPlay, onGuide, onMusic }) {
+export function TitleScreen({ save, account, announcement, onPlay, onGuide, onMusic, onAccount, onLeaderboard }) {
   let ri = 0;
   RANKS.forEach((r, k) => { if (save.life >= r.min) ri = k; });
   const nx = RANKS[ri + 1];
@@ -93,6 +94,7 @@ export function TitleScreen({ save, onPlay, onGuide, onMusic }) {
           <path d="M6 14 C60 4 150 2 224 10" stroke="#FF4FA3" strokeWidth="8" fill="none" strokeLinecap="round" />
         </svg>
         <p>My block, my pond. Lead your shots.</p>
+        {announcement ? <div className="announce" role="status">{announcement}</div> : null}
       </div>
       <svg className="hero" role="img" aria-label="A smug goose in a red hoodie, snapback, shades and gold chain" viewBox="20 0 200 262">
         <path d="M30 262 C30 192 70 162 110 162 C150 162 190 192 190 262Z" fill="#D7262B" stroke="#1A1633" strokeWidth="5" />
@@ -124,6 +126,18 @@ export function TitleScreen({ save, onPlay, onGuide, onMusic }) {
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
           </button>
         </div>
+        {account?.online && (
+          <div className="g2">
+            <button className="tile" onClick={onLeaderboard}>
+              <span><span className="k" style={{ display: 'block' }}>TOP SCORES</span><span className="disp" style={{ fontSize: 16, color: 'var(--gold)' }}>LEADERBOARD</span></span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M6 20V10M12 20V4M18 20v-7" /></svg>
+            </button>
+            <button className="tile" onClick={onAccount}>
+              <span style={{ minWidth: 0 }}><span className="k" style={{ display: 'block' }}>{account.signedIn ? 'SIGNED IN' : 'SAVE PROGRESS'}</span><span className="disp clip" style={{ fontSize: 16, color: 'var(--ink)' }}>{account.signedIn ? (account.name || 'ACCOUNT') : 'LOG IN'}</span></span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" /></svg>
+            </button>
+          </div>
+        )}
         <div className="box" style={{ background: 'rgba(26,22,51,.94)', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div className="row" style={{ fontSize: 12, fontWeight: 700 }}>
             <span>{nx ? <>Next rank: <span style={{ color: 'var(--gold)' }}>{nx.name.toUpperCase()}</span></> : 'Top rank reached'}</span>
@@ -136,14 +150,18 @@ export function TitleScreen({ save, onPlay, onGuide, onMusic }) {
   );
 }
 
-const GUIDE = [
-  ['hustler', 'Sidewalk Hustler', 'Brake-hops, 90-degree jukes, smoke-puff fakes.', '500'],
-  ['speedster', 'Tracksuit Speedster', 'Serpentine dash with barrel rolls. Untouchable mid-roll. Shows up from round 2.', '900'],
-  ['armored', 'Armored Mallard', 'Tap 1 shatters the armor. Tap 2 before it dives away. From round 4.', '1,200'],
-  ['enforcer', 'Shades Enforcer', 'Deflects head-on shots while dashing. Hit from behind or double-tap to stagger. From round 6.', '1,500'],
-  ['armored', 'The Bruiser', 'Bounty rounds (every 3rd). Giant armored goose crossing the sky. 3 hits before he escapes.', '3,000'],
-  ['boss', 'Swan Don, Officer Gravy & Mama Crumbs', 'Stage bosses every 5th round. Break shades, then chain, then jacket. Skip the crumb bombs.', '10,000'],
-];
+// point values come from the live settings, so the guide always matches the game
+const GUIDE = () => {
+  const p = cfg().points;
+  return [
+    ['hustler', 'Sidewalk Hustler', 'Brake-hops, 90-degree jukes, smoke-puff fakes.', fmt(p.hustler)],
+    ['speedster', 'Tracksuit Speedster', 'Serpentine dash with barrel rolls. Untouchable mid-roll. Shows up from round 2.', fmt(p.speedster)],
+    ['armored', 'Armored Mallard', 'Tap 1 shatters the armor. Tap 2 before it dives away. From round 4.', fmt(p.armored)],
+    ['enforcer', 'Shades Enforcer', 'Deflects head-on shots while dashing. Hit from behind or double-tap to stagger. From round 6.', fmt(p.enforcer)],
+    ['armored', 'The Bruiser', 'Bounty rounds (every 3rd). Giant armored goose crossing the sky. 3 hits before he escapes.', fmt(p.bruiser)],
+    ['boss', 'Swan Don, Officer Gravy & Mama Crumbs', 'Stage bosses every 5th round. Break shades, then chain, then jacket. Skip the crumb bombs.', fmt(p.boss)],
+  ];
+};
 
 function guideIcon(k) {
   const c = k === 'boss' ? { body: '#6B2FA0', wing: '#6B2FA0', neck: '#F4F1E8', head: '#F4F1E8' } : TYPES[k];
@@ -171,7 +189,7 @@ export function GuideScreen({ onClose }) {
       <div className="card">
         <h2 className="disp" style={{ fontSize: 26, color: 'var(--gold)' }}>FLOCK GUIDE</h2>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {GUIDE.map(([k, n, d, p]) => (
+          {GUIDE().map(([k, n, d, p]) => (
             <div className="en" key={n}>{guideIcon(k)}<div><b>{n}</b><span>{d}</span></div><em>{p}</em></div>
           ))}
         </div>
@@ -182,10 +200,10 @@ export function GuideScreen({ onClose }) {
           <div><b>SHELL FEVER</b>Unlimited shells, 2x points, 5s</div>
         </div>
         <div className="box" style={{ fontSize: 13, lineHeight: 1.45 }}>
-          3 crumb shells. A hit refunds one; a whiff costs <b style={{ color: '#FF4D4D' }}>-250 pts</b> and 8% Respect.
-          Every goose that escapes costs 15% more. Clearing a round wins back 40%. At <b style={{ color: '#FF4D4D' }}>0%</b> the run is over.
+          3 crumb shells. A hit refunds one; a whiff costs <b style={{ color: '#FF4D4D' }}>-{fmt(cfg().whiffPenalty)} pts</b> and {cfg().respectWhiff}% Respect.
+          Every goose that escapes costs {cfg().respectEscape}% more. Clearing a round wins back {cfg().respectClear}%. At <b style={{ color: '#FF4D4D' }}>0%</b> the run is over.
           Hit 6 of 10 to clear early rounds, 7 from round 5 and 8 from round 9; all 10 is Block Domination (+1,000).
-          Streaks build your multiplier: 2x at a 2-hit streak, up to a <b style={{ color: 'var(--gold)' }}>10x</b> payday.
+          Streaks build your multiplier: 2x at a 2-hit streak, up to a <b style={{ color: 'var(--gold)' }}>{cfg().maxMultiplier}x</b> payday.
           Watch for <b style={{ color: 'var(--pink)' }}>Flock Rush</b> rounds: faster geese, no breathers.
           4 stages, 20 rounds.
         </div>
@@ -297,7 +315,7 @@ export function SummaryScreen({ s, onNext, onHome }) {
   );
 }
 
-export function OverScreen({ o, onReplay, onHome }) {
+export function OverScreen({ o, post, online, onLogin, onLeaderboard, onReplay, onHome }) {
   const ri = o.rankIdx;
   return (
     <section className="scr dim">
@@ -324,6 +342,14 @@ export function OverScreen({ o, onReplay, onHome }) {
             ))}
           </div>
         </div>
+        {post && (
+          <div className={'msg ' + (post.state === 'error' ? 'err' : post.state === 'ok' ? 'ok' : 'info')} role="status">
+            {post.text}
+            {post.state === 'guest' && <button className="link" onClick={onLogin}>Log in</button>}
+            {post.state === 'ok' && <button className="link" onClick={onLeaderboard}>See the board</button>}
+          </div>
+        )}
+        {online && !post && <button className="btn alt" onClick={onLeaderboard}>LEADERBOARD</button>}
         <div className="duo">
           <button className="btn alt" onClick={onHome}>HOME</button>
           <button className="btn" onClick={onReplay}>RUN IT BACK</button>

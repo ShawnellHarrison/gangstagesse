@@ -4,15 +4,14 @@ import { buildLayers } from './scene.js';
 import { drawBird, drawFlip, drawTauntGoose, drawLoaf, drawDrone, drawReticle } from './sprites.js';
 import { TYPES, BOSSES, STAGES, BARKS, POWERUPS, STAGE_LIST, stageOf, pickType, makeGoose } from './types.js';
 import { XH_STYLES, createCrosshair, triggerCrosshairShot, updateCrosshair, drawCrosshair } from './crosshair.js';
+import { cfg } from './settings.js';
 
 const INK = '#1A1633';
 const RESPECT_START = 100;
-const RESPECT_WHIFF = 8;
-const RESPECT_ESCAPE = 15;
-const WHIFF_PENALTY = 250;
+// Respect drain, penalties, point values and boss toughness come from cfg() (live settings).
 
-// streak multiplier: 2x at 2 hits, +1x per extra 2 hits, capped at 10x
-const mult = streak => (streak >= 2 ? Math.min(10, 2 + Math.floor((streak - 2) / 2)) : 1);
+// streak multiplier: 2x at 2 hits, +1x per extra 2 hits, capped by the maxMultiplier setting (10x by default)
+const mult = streak => (streak >= 2 ? Math.min(cfg().maxMultiplier, 2 + Math.floor((streak - 2) / 2)) : 1);
 
 export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   const ctx = canvas.getContext('2d');
@@ -186,15 +185,15 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   }
 
   function spawnBoss() {
-    const cfg = BOSSES[Math.min(BOSSES.length - 1, (e.round / 5 - 1) | 0)];
-    const per = 4 + Math.floor(e.round / 10) * 2;
+    const bossCfg = BOSSES[Math.min(BOSSES.length - 1, (e.round / 5 - 1) | 0)];
+    const per = cfg().bossHitsPerPart + Math.floor(e.round / 10) * 2;
     e.boss = {
-      cfg, x: -120, y: e.H * 0.28, t: 0, stage: 0, per, shp: per, total: per * 3,
-      done: 0, life: 30, dir: 1, ph: 0, bombT: 2, leaving: false, hitT: 0, dead: false, vy: 0,
+      cfg: bossCfg, x: -120, y: e.H * 0.28, t: 0, stage: 0, per, shp: per, total: per * 3,
+      done: 0, life: cfg().bossTime, dir: 1, ph: 0, bombT: 2, leaving: false, hitT: 0, dead: false, vy: 0,
     };
     sfx.honk(0, true); sfx.honk(0.15, true);
     e.bubbles.push({
-      text: cfg.cop ? 'THIS IS MY BEAT!' : 'NOBODY TOUCHES MY CRUMBS!',
+      text: bossCfg.cop ? 'THIS IS MY BEAT!' : 'NOBODY TOUCHES MY CRUMBS!',
       anchor: () => e.boss && [e.boss.x + e.boss.dir * 50 * e.S * 1.8, e.boss.y - 40 * e.S * 1.8],
       t: 0, life: 1.8,
     });
@@ -208,7 +207,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       hp: 3, ph: 0, t: 0, flash: 0, vy: 0,
     };
     sfx.honk(0, true);
-    e.banner = { text: 'BRUISER!', sub: '3-SHOT BOUNTY · +3,000', t: 0, short: true };
+    e.banner = { text: 'BRUISER!', sub: '3-SHOT BOUNTY · +' + fmt(cfg().points.bruiser), t: 0, short: true };
   }
 
   function moveBruiser(dt) {
@@ -229,8 +228,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       return;
     }
     for (let i = 0; i < 26; i++) e.parts.push({ k: 'gold', x: b.x, y: b.y, vx: rand(-340, 340) * e.S, vy: rand(-340, 160) * e.S, t: 0, life: 1 });
-    e.pops.push({ text: 'BRUISER DOWN +' + fmt(3000), x: b.x, y: b.y - 40 * e.S, t: 0, color: '#FFC83D', size: 24 });
-    e.rs.bruiser = 1; addPts(3000, b.x, b.y - 40 * e.S, null, '#FFC83D');
+    e.pops.push({ text: 'BRUISER DOWN +' + fmt(cfg().points.bruiser), x: b.x, y: b.y - 40 * e.S, t: 0, color: '#FFC83D', size: 24 });
+    e.rs.bruiser = 1; addPts(cfg().points.bruiser, b.x, b.y - 40 * e.S, null, '#FFC83D');
     sfx.boom(); e.flash = 0.25; e.shake = 0.3;
     e.bruiser = null;
   }
@@ -301,8 +300,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     if (g.idx >= 0) e.track[g.idx] = 'm';
     e.groupEsc++;
     if (!isBossRound()) {
-      e.respect = Math.max(0, e.respect - RESPECT_ESCAPE);
-      e.pops.push({ text: '-' + RESPECT_ESCAPE + ' RESPECT', x: g.x, y: Math.max(e.L.hudTop + 30, g.y), t: 0, color: '#FF4D4D', size: 16 });
+      e.respect = Math.max(0, e.respect - cfg().respectEscape);
+      e.pops.push({ text: '-' + cfg().respectEscape + ' RESPECT', x: g.x, y: Math.max(e.L.hudTop + 30, g.y), t: 0, color: '#FF4D4D', size: 16 });
       if (e.respect <= 0 && e.mode === 'play') gameOver('The block turned on you. Respect hit zero.');
     }
   }
@@ -416,12 +415,13 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         e.pops.push({ text: 'MISS', x: px, y: py - 20 * e.S, t: 0, color: '#F4F1E8', size: 20 });
       }
       // high-stakes whiff: -250 points and Respect damage
-      e.score = Math.max(0, e.score - WHIFF_PENALTY); e.rs.pts = Math.max(0, e.rs.pts - WHIFF_PENALTY); e.whiffs++;
-      e.pops.push({ text: '-' + WHIFF_PENALTY + ' WHIFF', x: px, y: py + 8 * e.S, t: 0, color: '#FF4D4D', size: 18 });
+      const pen = cfg().whiffPenalty;
+      e.score = Math.max(0, e.score - pen); e.rs.pts = Math.max(0, e.rs.pts - pen); e.whiffs++;
+      if (pen > 0) e.pops.push({ text: '-' + fmt(pen) + ' WHIFF', x: px, y: py + 8 * e.S, t: 0, color: '#FF4D4D', size: 18 });
       sfx.whiff(); buzz([30, 40, 30]);
       e.streak = 0; e.missRun++;
       if (!isBossRound()) {
-        e.respect = Math.max(0, e.respect - RESPECT_WHIFF);
+        e.respect = Math.max(0, e.respect - cfg().respectWhiff);
         if (e.respect <= 0) { gameOver('The block flipped on you. Respect hit zero.'); return; }
       }
       flipAt(px, py);
@@ -651,7 +651,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         : `Round ${e.round} · only ${e.rs.hits} of 10 hit, needed ${needed()}`);
       return;
     }
-    e.respect = Math.min(RESPECT_START, e.respect + 40);
+    e.respect = Math.min(RESPECT_START, e.respect + cfg().respectClear);
     e.transitioning = true;
     const stageDone = stageOf(e.round).to === e.round;
     e.banner = {
@@ -736,11 +736,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         ctx.beginPath(); ctx.moveTo(g.x - g.vx * 30 * e.S, g.y - g.vy * 30 * e.S); ctx.lineTo(g.x - g.vx * 90 * e.S, g.y - g.vy * 90 * e.S); ctx.stroke();
       }
       const roll = g.roll > 0 ? Math.cos((0.5 - g.roll) / 0.5 * Math.PI * 2) : null;
-      const cfg = g.type === 'boss' ? { body: '#F4F1E8', wing: '#DCD6C6', neck: '#F4F1E8', head: '#F4F1E8' } : TYPES[g.type];
+      const look = g.type === 'boss' ? { body: '#F4F1E8', wing: '#DCD6C6', neck: '#F4F1E8', head: '#F4F1E8' } : TYPES[g.type];
       drawBird(ctx, g.type, g.x, g.y, e.S * 0.85, g.dir, g.ph, {
         hp: g.hp, rot: g.rot, dead: g.state === 'fall', still: g.stun > 0 || g.stagger > 0,
         roll, alpha: g.iframe ? 0.5 : null, dash: g.dash > 0, stagger: g.stagger > 0, now: e.now,
-        bossCfg: g.type === 'boss' ? e.boss.cfg : cfg, stage: g.type === 'boss' ? e.boss.stage : 0,
+        bossCfg: g.type === 'boss' ? e.boss.cfg : look, stage: g.type === 'boss' ? e.boss.stage : 0,
       });
       if (g.flipT != null && g.state !== 'fall') drawFlip(ctx, g.x, g.y, e.S * 0.9, g.dir, 0.9 - g.flipT);
     });
@@ -916,7 +916,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         text: isBossRound() ? 'BOSS WAVE' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
         sub: isBossRound() ? bb.name
           : e.rushRound ? 'THEY SMELL CRUMBS — MOVE FAST'
-          : e.round % 3 === 0 ? 'BRUISER INBOUND · +3,000'
+          : e.round % 3 === 0 ? 'BRUISER INBOUND · +' + fmt(cfg().points.bruiser)
           : e.round === stageOf(e.round).from ? stageOf(e.round).name + ' · ' + stageOf(e.round).tag
           : 'HIT ' + needed() + ' OF 10',
         t: 0,
@@ -955,7 +955,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         base += p;
         if (c || (t === 'armored' && e.rs.armor) || (!bossR && t === 'hustler')) rows.push([TYPES[t].name, c, p]);
       });
-      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Squad wipe', e.rs.squads, 2500], ['Bruiser bounty', e.rs.bruiser, 3000], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts]]
+      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Squad wipe', e.rs.squads, 2500], ['Bruiser bounty', e.rs.bruiser, cfg().points.bruiser], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts]]
         .forEach(([n, c, v]) => { if (c) { rows.push([n, c, c * v]); base += c * v; } });
       const heat = Math.max(0, e.rs.pts - base);
       if (heat > 0) rows.push(['Street Heat & fever bonus', e.bestMult.toFixed(1) + 'x', heat]);
@@ -978,7 +978,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       const save = getSave();
       const ri = rankIdx(save.life);
       return {
-        why: e.overWhy || '', score: Math.max(0, e.score), high: save.high,
+        why: e.overWhy || '', score: Math.max(0, e.score), round: Math.max(1, e.round), high: save.high,
         newHigh: e.score >= save.high && e.score > 0, life: save.life, rankIdx: ri,
         quip: pick(BARKS.taunt).toUpperCase(),
       };
