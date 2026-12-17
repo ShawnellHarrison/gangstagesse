@@ -82,3 +82,41 @@ export const adminSaveSettings = (data, userId) =>
   wrap(() => supabase.from('game_settings')
     .update({ data, updated_at: new Date().toISOString(), updated_by: userId })
     .eq('id', 1).select('data, updated_at').single());
+
+// ---------- Block Shop ----------
+export const getCatalog = () =>
+  wrap(() => supabase.from('store_items').select('sku, name, kind, description, usd_cents, bucks, grants, mode, grant_days, sort').eq('active', true).order('sort'));
+
+export const getStore = () => wrap(() => supabase.rpc('my_store'));
+
+export const spendBucks = sku => wrap(() => supabase.rpc('spend_bucks', { p_sku: sku }));
+
+export const saveEquipped = (id, equipped) =>
+  wrap(() => supabase.from('profiles').update({ equipped }).eq('id', id).select('equipped').single());
+
+export const awardRunBucks = (score, round) =>
+  wrap(() => supabase.rpc('award_run_bucks', { p_score: Math.max(0, Math.round(score)), p_round: Math.max(1, round | 0) }));
+
+export const doubleLastAward = () => wrap(() => supabase.rpc('double_last_award'));
+
+export const openDailyCrate = watchedAd => wrap(() => supabase.rpc('open_daily_crate', { p_watched_ad: !!watchedAd }));
+
+// Edge Functions return { error } with a message on failure; surface that message.
+async function invoke(name, body) {
+  if (!supabase) return { data: null, error: 'Online features are not set up.' };
+  try {
+    const { data, error } = await supabase.functions.invoke(name, { body });
+    if (error) {
+      let text = error.message;
+      try { const j = await error.context.json(); if (j?.error) text = j.error; } catch { /* keep message */ }
+      return { data: null, error: friendly({ message: text }) };
+    }
+    if (data?.error) return { data: null, error: data.error };
+    return { data, error: null };
+  } catch (err) {
+    return { data: null, error: friendly(err) };
+  }
+}
+
+export const startCheckout = sku => invoke('create-checkout', { sku, origin: window.location.origin });
+export const openBillingPortal = () => invoke('customer-portal', { origin: window.location.origin });

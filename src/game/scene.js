@@ -2,6 +2,10 @@ export const THEMES = {
   dusk: { sky: ['#2E2A5E', '#463B7E', '#6C5297', '#9A6AA6', '#C9849F'], sun: '#F6C98A', city: '#2A2350', win: '#FFD98A', wall: '#5E5872', pond: '#2C4E7A', rip: '#5B82B0', reed: '#2E6E34', reed2: '#3E8A3A' },
   sunset: { sky: ['#7F79C4', '#A58CC9', '#D69BC0', '#F2AE9E', '#F8C68C'], sun: '#FFE0A0', city: '#6E5A9E', win: '#FFE08A', wall: '#8D8794', pond: '#4C79A8', rip: '#8FB6DE', reed: '#2F6B2E', reed2: '#3E8A3A' },
   night: { sky: ['#0F0D2A', '#191545', '#252061', '#332B76', '#443788'], sun: '#EDEAF4', city: '#100E2C', win: '#B8C4FF', wall: '#2C2844', pond: '#1C385A', rip: '#4A6E96', reed: '#245A2C', reed2: '#2F6E34' },
+  // Block Shop arenas
+  neon: { sky: ['#07051A', '#120A33', '#1E0F4A', '#2A0F5E', '#3B0F6E'], sun: '#FF4FD8', city: '#0B0820', win: '#00F5D4', wall: '#1E1838', pond: '#140F3A', rip: '#FF4FD8', reed: '#0F4D3A', reed2: '#127055', banner: '#00F5D4' },
+  rain: { sky: ['#2B3142', '#363D52', '#424A61', '#4E5670', '#5A637E'], sun: '#9AA3B8', city: '#232838', win: '#FFD98A', wall: '#454B5C', pond: '#2A3A50', rip: '#8FA6C4', reed: '#2A5232', reed2: '#33623A' },
+  rooftop: { sky: ['#6E3B5E', '#A8506A', '#E07A5F', '#F2A65A', '#FFD27A'], sun: '#FFF1B8', city: '#4A2846', win: '#FFE08A', wall: '#7A4E5E', pond: '#6A5A8E', rip: '#FFD27A', reed: '#3E5E2A', reed2: '#557A35' },
   dawn: { sky: ['#2E3A6E', '#5C5A9E', '#9A7AB0', '#E0989E', '#F8C68C'], sun: '#FFDFA0', city: '#3A3468', win: '#FFE8B0', wall: '#8A7E8E', pond: '#4C6E9A', rip: '#9AB6DE', reed: '#2F6B2E', reed2: '#3E8A3A' },
 };
 
@@ -26,7 +30,7 @@ function lowrider(b, x, y, k) {
 }
 
 export function buildLayers(bgC, fgC, W, H, DPR, S, L, themeName) {
-  const th = THEMES[themeName];
+  const th = THEMES[themeName] || THEMES.dusk;
   let seed = 11;
   const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   bgC.width = Math.round(W * DPR); bgC.height = Math.round(H * DPR);
@@ -70,13 +74,13 @@ export function buildLayers(bgC, fgC, W, H, DPR, S, L, themeName) {
   const bannerText = 'GANGTA GEESE';
   const bw = b.measureText(bannerText).width;
   b.globalAlpha = 0.95;
-  b.fillStyle = '#FF4FA3';
+  b.fillStyle = th.banner || '#FF4FA3';
   b.save();
   b.translate(W / 2, midY - 10 * S);
   b.rotate(-0.015);
   b.fillText(bannerText, -bw / 2, 0);
   // drips under a few letters
-  b.fillStyle = '#FF4FA3';
+  b.fillStyle = th.banner || '#FF4FA3';
   for (let i = 0; i < bannerText.length; i += 3) {
     const lx = -bw / 2 + b.measureText(bannerText.slice(0, i)).width + 6 * S;
     const len = (10 + r() * 22) * S;

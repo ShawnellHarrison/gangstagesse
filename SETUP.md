@@ -75,8 +75,8 @@ From then on you can make other people admins from the panel itself.
 - **Scores:** the newest 150 runs. Hide a score (stays in the database, leaves the leaderboard)
   or delete it.
 - **Game settings:** Respect drain, whiff penalty, max multiplier, boss toughness and escape time,
-  points for every goose, the heckler's taunt lines, and an announcement banner on the title
-  screen. Players get changes the next time they open the game.
+  points for every goose, game speed (overall goose speed, speed-up per level and the speed-up
+  limit), the heckler's taunt lines, and an announcement banner on the title screen. Players get changes the next time they open the game.
 
 ## Before a real launch
 
@@ -86,3 +86,89 @@ From then on you can make other people admins from the panel itself.
 - **Scores come from the player's browser,** so a determined cheater can still post a fake score.
   The database rejects impossible scores and limits posting to once every 10 seconds per player,
   and you can hide or delete anything suspicious from the admin panel.
+
+
+---
+
+# Block Shop: Stripe payments, Bread Bucks and ads
+
+The Block Shop sells looks and sounds only (crosshairs, takedown effects, shell skins, arenas,
+voice packs, leaderboard flair), plus Remove Ads, Frenzy practice mode, the Starter Pack and the
+Founder Pass. Nothing changes points, speed or difficulty. Players can also earn **Bread Bucks**
+by playing (1 per 1,000 points, 2x for Founders) and spend them in the shop. Buying needs a login.
+
+Prices live in one place: the `store_items` table. Change a price there (Supabase **Table
+Editor**) and the shop and Stripe checkout both use the new price. Prices are in cents.
+
+## 1. Add the shop tables
+
+In Supabase **SQL Editor**, run `supabase/migrations/20261217000000_block_shop.sql` the same way
+you ran the first file. It is safe to run again.
+
+## 2. Get your Stripe keys (start in test mode)
+
+1. Make a free account at stripe.com. Leave **Test mode** on until you're ready for real money.
+2. **Developers** > **API keys**: copy the **Secret key** (`sk_test_…`). Never put this key in
+   the game code, in `.env`, or on GitHub. It only goes into Supabase secrets (next step).
+
+## 3. Deploy the three payment functions
+
+Install the Supabase CLI (supabase.com/docs/guides/cli), then from the project folder:
+
+```bash
+supabase login
+supabase link --project-ref YOUR-PROJECT-REF
+supabase secrets set STRIPE_SECRET_KEY=sk_test_... SITE_URL=https://your-game-address
+# optional, for local testing or preview links (comma separated):
+supabase secrets set ALLOWED_ORIGINS=http://localhost:5173
+supabase functions deploy create-checkout
+supabase functions deploy customer-portal
+supabase functions deploy stripe-webhook --no-verify-jwt
+```
+
+`--no-verify-jwt` matters for `stripe-webhook` only: Stripe calls it, not a logged-in player.
+The function checks Stripe's signature instead. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`
+are provided to functions automatically.
+
+## 4. Tell Stripe where to send payment events
+
+1. Stripe **Developers** > **Webhooks** > **Add endpoint**.
+2. Endpoint URL: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/stripe-webhook`
+3. Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `charge.refunded`.
+4. Copy the **Signing secret** (`whsec_…`) and run:
+   `supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_...`
+
+For the **Manage Founder Pass** button, turn on the customer portal once in Stripe:
+**Settings** > **Billing** > **Customer portal** > **Activate**.
+
+## 5. Test a purchase
+
+Open the game, log in, open **BLOCK SHOP**, tap a price, and pay with Stripe's test card
+`4242 4242 4242 4242` (any future date, any CVC). You come back to the game and the item unlocks
+within a few seconds. Refunding the payment in Stripe removes the item again.
+
+When you're ready for real money: switch Stripe to live mode, make a live webhook (step 4) and
+set the live `sk_live_…` and `whsec_…` secrets.
+
+## 6. Ads (optional)
+
+Ads pay for Second Chance (once per run), doubling a run's Bread Bucks, and the daily crate.
+Players with Remove Ads or the Founder Pass never see ads and get Second Chance free.
+
+1. Apply for Google AdSense and its **H5 Games Ads** program (your game must be live on your
+   own domain).
+2. Add to `.env` (and to your hosting's environment variables):
+   `VITE_ADSENSE_CLIENT=ca-pub-…` and, for the game-over banner ad, `VITE_ADSENSE_SLOT=…`.
+
+Until ads are set up, the ad buttons stay hidden (except for owners, who get them free).
+
+## Good to know
+
+- Purchases are only granted by the Stripe webhook after Stripe confirms payment, never by the
+  game itself. Bread Bucks can only change inside the database functions.
+- The daily crate and doubled Bread Bucks trust the browser's "ad watched" signal, so a cheater
+  could skip the ad. The worst case is one free cosmetic a day.
+- You can give anyone an item from the SQL editor:
+  `insert into entitlements (user_id, sku, source) values ('PLAYER-UUID', 'xh_gold', 'admin');`

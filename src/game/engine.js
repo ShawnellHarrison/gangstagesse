@@ -5,6 +5,10 @@ import { drawBird, drawFlip, drawTauntGoose, drawLoaf, drawDrone, drawReticle } 
 import { TYPES, BOSSES, STAGES, BARKS, POWERUPS, STAGE_LIST, stageOf, pickType, makeGoose } from './types.js';
 import { XH_STYLES, createCrosshair, triggerCrosshairShot, updateCrosshair, drawCrosshair } from './crosshair.js';
 import { cfg } from './settings.js';
+import { loadout, shellSkin, FX_COLORS, TRASH_TALK } from './cosmetics.js';
+
+// Block Shop arenas re-skin the backdrop (looks only).
+const ARENA_THEME = { arena_neon: 'neon', arena_rain: 'rain', arena_rooftop: 'rooftop' };
 
 const INK = '#1A1633';
 const RESPECT_START = 100;
@@ -29,14 +33,25 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     flash: 0, shake: 0, killTimes: [], lastMulti: -9, now: 0, ambientT: 0,
     aim: null, rs: null, hudKey: '', raf: 0, last: performance.now(),
     xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0, autoNextT: 0,
+    frenzy: false, revived: false, overKind: null, rain: [],
   };
 
-  const xhStyle = () => XH_STYLES[rankIdx(getSave().life)];
+  const xhStyle = () => loadout().crosshair || XH_STYLES[rankIdx(getSave().life)];
+  const wantTheme = () => {
+    if (e.round < 1) return 'dusk';
+    return ARENA_THEME[loadout().arena] || stageOf(e.round).theme;
+  };
+  // Frenzy (practice) never counts toward rank, high score, leaderboard or Bread Bucks.
+  function bankRound(save) {
+    if (!e.rs || e.frenzy) return;
+    const add = Math.max(0, e.rs.pts - (e.rs.banked || 0));
+    save.life += add; e.rs.banked = Math.max(e.rs.banked || 0, e.rs.pts); e.rs.counted = true;
+  }
 
   const isBossRound = () => e.round % 5 === 0;
   const needed = () => Math.min(8, 6 + Math.floor((e.round - 1) / 4));
   const ts = () => (e.buff && e.buff.kind === 'slow' ? 0.4 : 1);
-  const boost = () => (e.reloadT > 0 ? 1.35 : 1);
+  const boost = () => (e.reloadT > 0 ? 1.1 : 1); // geese surge a little while you reload
 
   function layout() {
     e.L = {
@@ -64,14 +79,17 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   }
 
   function rebuildLayers() {
-    e.themeName = e.round >= 1 ? stageOf(e.round).theme : 'dusk';
+    e.themeName = wantTheme();
     buildLayers(bgC, fgC, e.W, e.H, e.DPR, e.S, e.L, e.themeName);
   }
 
   // ---------- spawning ----------
   function spawnGoose(type, idx, opts = {}) {
-    // chaos scaling: geese fly 12% faster every level (capped so late game stays hittable)
-    const chaos = Math.pow(1.12, Math.min(e.round - 1, 8));
+    // Pace: geese get a little faster each level (paceRamp %), never more than paceCap % faster,
+    // all scaled by the overall gameSpeed %. All three are live settings in the admin panel.
+    // (Was +12% compounding per level, which made level 9 about 2.5x faster and felt too quick.)
+    const c = cfg();
+    const chaos = (c.gameSpeed / 100) * Math.min(1 + c.paceCap / 100, 1 + (c.paceRamp / 100) * Math.max(0, e.round - 1));
     // idx is the goose's slot in the 10-goose tracker; without it the round can never finish
     const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, idx, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd * chaos });
     if (opts.squad) { g.squad = opts.squad; g.sqLead = !!opts.sqLead; }
@@ -92,8 +110,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     let n = e.round === 1
       ? (Math.random() < 0.5 ? 1 : 2)
       : (Math.random() < 0.25 ? 1 : Math.random() < 0.65 ? 2 : 3);
-    // concurrency cap grows with the level: 2 geese airborne at L1 up to 6 at L5+
-    const cap = Math.min(6, 1 + e.round);
+    // concurrency cap grows slowly: 2 geese airborne at L1-3, 3 at L4-6 … up to 5
+    const cap = Math.min(5, 2 + Math.floor((e.round - 1) / 3));
     const active = e.geese.filter(g => !g.ambient && g.state !== 'fall' && g.state !== 'gone').length + e.pend.length;
     const free = cap - active;
     if (left <= 0 || free <= 0) { e.groupWait = 0.25; return; }
@@ -116,7 +134,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         opts: {
           x: e.W * (0.2 + 0.3 * i), lean: (i - 1) * 0.5 + rand(-0.1, 0.1),
           side: i % 2 ? -1 : 1, bark: i === 1, squad: sid, sqLead: i === 0,
-          spdMult: 1.3 + e.round * 0.02,
+          spdMult: 1.15,
         },
       }));
       e.squads[sid] = { name: squad.name, sub: squad.sub, size: 3, killed: 0, escaped: 0, paid: false, at: e.now, fromL };
@@ -263,8 +281,15 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     const juked = g.juke > 0;
     g.state = 'fall'; g.vy = -140 * e.S; g.stun = 0; g.roll = 0;
     for (let i = 0; i < 9; i++) e.parts.push({ k: 'feather', x: g.x, y: g.y, vx: rand(-120, 120) * e.S, vy: rand(-160, 20) * e.S, t: 0, life: rand(0.8, 1.4), r: rand(0, 6) });
+    const fx = loadout().fx;
+    if (fx) {
+      const cols = FX_COLORS[fx];
+      const n = fx === 'fx_paint' ? 7 : 16;
+      for (let i = 0; i < n; i++) e.parts.push({ k: fx === 'fx_confetti' ? 'confetti' : fx === 'fx_bills' ? 'bill' : 'paint', c: pick(cols), x: g.x, y: g.y, vx: rand(-200, 200) * e.S, vy: rand(-260, 40) * e.S, t: 0, life: rand(0.9, 1.5), r: rand(0, 6), sz: rand(0.7, 1.3) });
+    }
     if (rankIdx(getSave().life) >= 4) e.rings.push({ x: g.x, y: g.y, t: 0 });
     sfx.honk(0, rankIdx(getSave().life) >= 2);
+    if (loadout().voice === 'voice_808') sfx.drop808();
     const p = Math.round(TYPES[g.type].pts * mult(e.streak) * (e.buff && e.buff.kind === 'fever' ? 2 : 1));
     addPts(p, g.x, g.y - 30 * e.S);
     e.rs.kills[g.type]++; e.rs.hits++;
@@ -299,7 +324,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     squadEscape(g);
     if (g.idx >= 0) e.track[g.idx] = 'm';
     e.groupEsc++;
-    if (!isBossRound()) {
+    if (!isBossRound() && !e.frenzy) {
       e.respect = Math.max(0, e.respect - cfg().respectEscape);
       e.pops.push({ text: '-' + cfg().respectEscape + ' RESPECT', x: g.x, y: Math.max(e.L.hudTop + 30, g.y), t: 0, color: '#FF4D4D', size: 16 });
       if (e.respect <= 0 && e.mode === 'play') gameOver('The block turned on you. Respect hit zero.');
@@ -309,7 +334,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   function showTaunt(force) {
     if (!e.taunt && (force || e.tauntCd <= 0)) {
       e.tauntCd = 5;
-      e.taunt = { t: 0, dur: 2.1, line: pick(BARKS.taunt) };
+      e.taunt = { t: 0, dur: 2.1, line: loadout().voice === 'voice_trash' && Math.random() < 0.75 ? pick(TRASH_TALK) : pick(BARKS.taunt) };
       sfx.laugh(); sfx.bark('taunt');
     }
   }
@@ -345,7 +370,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.xh.style = xhStyle();
     const rawY = py;
     if (isTouch) py += e.xh.fingerOffsetY;
-    const fever = e.buff && e.buff.kind === 'fever';
+    const fever = (e.buff && e.buff.kind === 'fever') || e.frenzy;
     if (e.reloadT > 0 || (e.shells <= 0 && !fever)) {
       sfx.dry();
       e.pops.push({ text: e.reloadT > 0 ? 'RELOADING…' : 'OUT OF SHELLS', x: px, y: py - 30 * e.S, t: 0, color: '#F4F1E8', size: 16 });
@@ -357,7 +382,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     const save = getSave();
     const style = mult(e.streak) >= 8 ? 'fire' : ['basic', 'snap', 'chain', 'chain', 'chain'][rankIdx(save.life)];
     e.bursts.push({ x: px, y: py, t: 0, style });
-    if (mult(e.streak) >= 8) e.trails.push({ x: px, y: py, t: 0 });
+    if (mult(e.streak) >= 8 || shellSkin()) e.trails.push({ x: px, y: py, t: 0 });
     const scatter = e.buff && e.buff.kind === 'scatter';
     const R = 44 * e.S * (scatter ? 2.6 : 1);
     const near = [];
@@ -420,7 +445,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       if (pen > 0) e.pops.push({ text: '-' + fmt(pen) + ' WHIFF', x: px, y: py + 8 * e.S, t: 0, color: '#FF4D4D', size: 18 });
       sfx.whiff(); buzz([30, 40, 30]);
       e.streak = 0; e.missRun++;
-      if (!isBossRound()) {
+      if (!isBossRound() && !e.frenzy) {
         e.respect = Math.max(0, e.respect - cfg().respectWhiff);
         if (e.respect <= 0) { gameOver('The block flipped on you. Respect hit zero.'); return; }
       }
@@ -544,7 +569,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     if (b.dead) { b.vy += 700 * e.S * dt; b.y += b.vy * dt; return; }
     if (b.leaving) {
       b.y -= 260 * e.S * dt;
-      if (b.y < -220) { e.boss = null; gameOver(b.cfg.name.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) + ' got away with the crumbs.'); }
+      if (b.y < -220) { e.boss = null; gameOver(b.cfg.name.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) + ' got away with the crumbs.', 'round'); }
       return;
     }
     const reach = Math.max(0, Math.min(e.W * 0.3, e.W / 2 - 78 * e.S * 1.8)); // keep the head and weak spots on screen
@@ -601,9 +626,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     if (e.boss) moveBoss(dt * tsv);
     e.parts.forEach(p => {
       p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt;
-      p.vy += (p.k === 'feather' ? 120 : 500) * e.S * dt; p.vx *= 0.98;
+      const light = p.k === 'feather' || p.k === 'confetti' || p.k === 'bill';
+      if (p.k === 'paint') { p.vx *= 0.86; p.vy *= 0.86; } else p.vy += (light ? 120 : 500) * e.S * dt;
+      p.vx *= 0.98;
       if (p.r != null) p.r += dt * 6;
-      if (p.k === 'feather') p.vy = Math.min(p.vy, 60 * e.S);
+      if (light) p.vy = Math.min(p.vy, (p.k === 'feather' ? 60 : 90) * e.S);
     });
     e.parts = e.parts.filter(p => p.t < p.life);
     e.pops.forEach(p => { p.t += dt; p.y -= 40 * e.S * dt; });
@@ -614,6 +641,10 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.trails.forEach(b => b.t += dt); e.trails = e.trails.filter(b => b.t < 0.3);
     e.rings.forEach(b => b.t += dt); e.rings = e.rings.filter(b => b.t < 0.6);
     e.flash = Math.max(0, e.flash - dt); e.shake = Math.max(0, e.shake - dt);
+    if (e.themeName === 'rain') {
+      while (e.rain.length < 90) e.rain.push({ x: rand(-40, e.W), y: rand(-e.H, e.H), v: rand(900, 1300) });
+      e.rain.forEach(d => { d.y += d.v * e.S * dt; d.x += d.v * 0.18 * e.S * dt; if (d.y > e.H) { d.y = rand(-80, -10); d.x = rand(-60, e.W); } });
+    } else if (e.rain.length) e.rain = [];
     updateCrosshair(e.xh, dt, mult(e.streak), !!(e.buff && e.buff.kind === 'fever'));
     if (e.mode !== 'play') return;
     if (!isBossRound() && e.autoNextT <= 0 && !e.transitioning) {
@@ -644,11 +675,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     const bossR = isBossRound();
     const passed = bossR ? e.rs.boss === 1 : e.rs.hits >= needed();
     const save = getSave();
-    save.life += e.rs.pts; e.rs.counted = true; storeSave(save);
+    bankRound(save); storeSave(save);
     if (!passed) {
       gameOver(bossR
         ? `${bOf(e.round).name} was too strong · shades, chain, jacket`
-        : `Round ${e.round} · only ${e.rs.hits} of 10 hit, needed ${needed()}`);
+        : `Round ${e.round} · only ${e.rs.hits} of 10 hit, needed ${needed()}`, 'round');
       return;
     }
     e.respect = Math.min(RESPECT_START, e.respect + cfg().respectClear);
@@ -664,13 +695,25 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   const bOf = r => BOSSES[Math.min(BOSSES.length - 1, (r / 5 - 1) | 0)];
 
-  function gameOver(why) {
+  function gameOver(why, kind = 'respect') {
+    if (e.frenzy) {
+      // Practice never ends: run the level back.
+      if (e.rs) e.rs.done = true;
+      e.respect = RESPECT_START; e.boss = null; e.bombs = [];
+      e.geese = []; e.pend = []; e.bubbles = []; e.bruiser = null; e.taunt = null;
+      e.round = Math.max(0, e.round - 1);
+      e.transitioning = true;
+      e.banner = { text: 'RUN IT BACK', sub: 'FRENZY · PRACTICE MODE', t: 0, short: true };
+      e.autoNextT = 1.2;
+      return;
+    }
     const save = getSave();
-    if (e.rs && !e.rs.counted) { save.life += e.rs.pts; e.rs.counted = true; }
+    if (e.rs && !e.rs.counted) bankRound(save);
     if (e.score > save.high) save.high = e.score;
     storeSave(save);
-    mode('over');
+    e.overKind = kind;
     e.overWhy = why;
+    mode('over');
   }
 
   function mode(m) {
@@ -788,6 +831,17 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.scale(e.S * 0.9, e.S * 0.9); ctx.translate(-108, -6);
         ctx.fillStyle = '#6B7A3A'; ctx.fill(new Path2D('M94 12 L98 0 L118 0 L122 12 Z'));
         ctx.restore();
+      } else if (p.k === 'confetti' || p.k === 'bill') {
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.scale(1, Math.cos(p.r * 1.7));
+        const w = (p.k === 'bill' ? 16 : 7) * e.S * p.sz, h = (p.k === 'bill' ? 8 : 4) * e.S * p.sz;
+        ctx.fillStyle = p.c; ctx.fillRect(-w / 2, -h / 2, w, h);
+        if (p.k === 'bill') { ctx.strokeStyle = '#1F5E24'; ctx.lineWidth = 1; ctx.strokeRect(-w / 2, -h / 2, w, h); ctx.beginPath(); ctx.arc(0, 0, h * 0.3, 0, 7); ctx.stroke(); }
+        ctx.restore();
+      } else if (p.k === 'paint') {
+        const g2 = Math.min(1, p.t * 6);
+        ctx.fillStyle = p.c;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 9 * e.S * p.sz * g2, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.arc(p.x + 8 * e.S * p.sz, p.y + 5 * e.S, 3.5 * e.S * g2, 0, 7); ctx.arc(p.x - 6 * e.S, p.y + 9 * e.S * p.sz, 3 * e.S * g2, 0, 7); ctx.fill();
       } else {
         ctx.fillStyle = p.k === 'gold' ? '#FFC83D' : p.k === 'silver' ? '#D9DEE8' : p.k === 'shard' ? '#111' : '#FFF3C4';
         ctx.beginPath(); ctx.arc(p.x, p.y, (p.k === 'gold' ? 5 : 3) * e.S, 0, 7); ctx.fill();
@@ -805,6 +859,12 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       }
     });
     ctx.drawImage(fgC, 0, 0, e.W, e.H);
+    if (e.rain.length) {
+      ctx.strokeStyle = 'rgba(190,210,255,.45)'; ctx.lineWidth = 1.5 * e.S; ctx.lineCap = 'round';
+      ctx.beginPath();
+      e.rain.forEach(d => { ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - 4 * e.S, d.y - 22 * e.S); });
+      ctx.stroke();
+    }
     e.rings.forEach(r => {
       const p = r.t / 0.6; ctx.globalAlpha = 1 - p; ctx.lineWidth = 6 * e.S;
       [0, 0.25].forEach((o, i) => {
@@ -827,14 +887,15 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     }
     e.trails.forEach(t => {
       const a = 1 - t.t / 0.3;
-      ctx.strokeStyle = `rgba(255,140,40,${a})`; ctx.lineWidth = 10 * e.S * a; ctx.lineCap = 'round';
+      const tc = shellSkin() ? shellSkin().trail : ['rgba(255,140,40,', 'rgba(255,224,138,'];
+      ctx.strokeStyle = `${tc[0]}${a})`; ctx.lineWidth = 10 * e.S * a; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(e.W / 2, e.H); ctx.lineTo(t.x, t.y); ctx.stroke();
-      ctx.strokeStyle = `rgba(255,224,138,${a})`; ctx.lineWidth = 4 * e.S * a; ctx.stroke();
+      ctx.strokeStyle = `${tc[1]}${a})`; ctx.lineWidth = 4 * e.S * a; ctx.stroke();
     });
     e.bursts.forEach(b => {
       const p = b.t / 0.4;
       drawReticle(ctx, b.x, b.y, b.style, e.S * (1 + p * 0.5), 1 - p);
-      ctx.globalAlpha = 1 - p; ctx.fillStyle = '#FFF3C4';
+      ctx.globalAlpha = 1 - p; ctx.fillStyle = shellSkin() ? shellSkin().burst : '#FFF3C4';
       ctx.beginPath();
       const r = 30 * e.S * (0.5 + p);
       for (let i = 0; i < 8; i++) {
@@ -873,6 +934,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       boss: e.boss && !e.boss.dead ? { name: e.boss.cfg.short, pct: Math.max(0, Math.round((1 - e.boss.done / e.boss.total) * 100)) } : null,
       stage: e.stageName,
       why: e.overWhy || null,
+      frenzy: e.frenzy,
+      shellSkin: loadout().shell || null,
     };
     const key = JSON.stringify(snap);
     if (force || key !== e.hudKey) { e.hudKey = key; onHud(snap); }
@@ -880,7 +943,9 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   // ---------- public API ----------
   const publicApi = {
-    startGame() {
+    startGame(opts = {}) {
+      e.frenzy = !!opts.frenzy && loadout().frenzy;
+      e.revived = false; e.overKind = null; e.overWhy = null; e.runId = (e.runId || 0) + 1;
       e.score = 0; e.round = 0; e.streak = 0; e.bestMult = 1; e.respect = RESPECT_START; e.whiffs = 0; e.stageName = ''; e.transitioning = false;
       const prev = e.xh;
       e.xh = createCrosshair(xhStyle());
@@ -891,7 +956,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     nextRound() {
       e.round++;
       e.autoNextT = 0; e.transitioning = false;
-      if (stageOf(e.round).theme !== e.themeName) rebuildLayers();
+      if (wantTheme() !== e.themeName) rebuildLayers();
       e.rs = { kills: { hustler: 0, speedster: 0, armored: 0, enforcer: 0 }, armor: 0, juke: 0, multi: 0, perfect: 0, boss: 0, bruiser: 0, squads: 0, pts: 0, hits: 0, done: false, startLife: getSave().life };
       e.squads = {};
       e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
@@ -933,8 +998,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     },
     goTitle() {
       if (e.rs && !e.rs.counted && (e.mode === 'pause' || e.mode === 'play' || e.mode === 'countdown')) {
-        const save = getSave(); save.life += Math.max(0, e.rs.pts); e.rs.counted = true;
-        if (e.score > save.high) save.high = e.score;
+        const save = getSave(); bankRound(save);
+        if (e.score > save.high && !e.frenzy) save.high = e.score;
         storeSave(save);
       }
       e.bossT = 0; e.bruiserT = 0; e.taunt = null;
@@ -943,6 +1008,28 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       mode('title');
     },
     fire,
+    // Second Chance: once per run, after Respect hits zero or a failed level.
+    canRevive() { return e.mode === 'over' && !e.revived && !e.frenzy && e.round >= 1; },
+    revive() {
+      if (!publicApi.canRevive()) return false;
+      e.revived = true; e.overWhy = null;
+      const keepStreak = e.streak;
+      e.respect = Math.min(RESPECT_START, Math.max(0, e.respect) + RESPECT_START * 0.25);
+      if (e.overKind === 'round') {
+        e.round = Math.max(0, e.round - 1);
+        publicApi.nextRound();          // retry the same level
+        e.streak = keepStreak; e.bestMult = mult(e.streak);
+        e.banner = { text: 'SECOND CHANCE', sub: 'LEVEL ' + e.round + ' · RUN IT BACK', t: 0, short: true };
+      } else {
+        if (e.rs) e.rs.counted = false; // points from here on still count once
+        e.shells = 3; e.reloadT = 0; e.missRun = 0; e.taunt = null;
+        e.banner = { text: 'SECOND CHANCE', sub: 'FULL RELOAD · +25 RESPECT', t: 0, short: true };
+      }
+      e.last = performance.now();
+      e.cd = 1.2;
+      mode('countdown');
+      return true;
+    },
     countdown() { return e.mode === 'countdown' ? Math.ceil(e.cd * 1.2 / 1.2 + 0.001) : 0; },
     summary() {
       const bossR = isBossRound();
@@ -982,6 +1069,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         why: e.overWhy || '', score: Math.max(0, e.score), round: Math.max(1, e.round), high: save.high,
         newHigh: e.score >= save.high && e.score > 0, life: save.life, rankIdx: ri,
         quip: pick(BARKS.taunt).toUpperCase(),
+        canRevive: publicApi.canRevive(), revived: e.revived, frenzy: e.frenzy, runId: e.runId || 0,
       };
     },
   };
