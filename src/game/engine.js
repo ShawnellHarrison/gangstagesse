@@ -20,15 +20,15 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   const e = {
     mode: 'title', W: 0, H: 0, DPR: 1, S: 1, L: {}, themeName: 'dusk',
-    score: 0, round: 0, streak: 0, bestMult: 1, shells: 3, reloadT: 0, missRun: 0,
+    score: 0, round: 0, streak: 0, bestMult: 1, shells: 3, reloadT: 0, missRun: 0, transitioning: false,
     respect: RESPECT_START, whiffs: 0,
     geese: [], pend: [], carriers: [], bombs: [], smokes: [], parts: [], pops: [], bruiser: null,
     bursts: [], trails: [], bubbles: [], rings: [],
-    track: [], queue: [], groupEsc: 0, groupWait: 0, roundEndT: 0,
+    track: [], queue: [], groupEsc: 0, groupWait: 0, roundEndT: 0, squads: {},
     boss: null, buff: null, taunt: null, banner: null, stageName: '',
     flash: 0, shake: 0, killTimes: [], lastMulti: -9, now: 0, ambientT: 0,
     aim: null, rs: null, hudKey: '', raf: 0, last: performance.now(),
-    xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0,
+    xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0, autoNextT: 0,
   };
 
   const xhStyle = () => XH_STYLES[rankIdx(getSave().life)];
@@ -51,7 +51,16 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.W = window.innerWidth; e.H = window.innerHeight;
     canvas.width = Math.round(e.W * e.DPR); canvas.height = Math.round(e.H * e.DPR);
     e.S = Math.max(0.72, Math.min(1.35, Math.min(e.W, e.H * 0.75) / 400));
+    if (!e.xh.visible && e.xh.x === 0 && e.xh.y === 0) { e.xh.x = e.W / 2; e.xh.y = e.H / 2; }
     layout(); rebuildLayers();
+    if (e.xh) { e.xh.x = Math.min(Math.max(e.xh.x, 0), e.W); e.xh.y = Math.min(Math.max(e.xh.y, 0), e.H); }
+  }
+
+  // park the crosshair in the middle of the sky so it's visible before the first tap
+  function centerCrosshair() {
+    e.xh.x = e.W / 2;
+    e.xh.y = (e.L.hudTop + e.L.skyBot) / 2;
+    e.xh.visible = true;
   }
 
   function rebuildLayers() {
@@ -61,17 +70,34 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   // ---------- spawning ----------
   function spawnGoose(type, idx, opts = {}) {
-    const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, idx, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd });
+    // chaos scaling: geese fly 12% faster every level (capped so late game stays hittable)
+    const chaos = Math.pow(1.12, Math.min(e.round - 1, 8));
+    // idx is the goose's slot in the 10-goose tracker; without it the round can never finish
+    const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, idx, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd * chaos });
+    if (opts.squad) { g.squad = opts.squad; g.sqLead = !!opts.sqLead; }
     e.geese.push(g);
     return g;
   }
+
+  const SQUAD_NAMES = [
+    { name: 'THE REED BOYZ', sub: 'NO WITNESSES' },
+    { name: 'POND MAFIA', sub: 'SQUAD UP, ROLL OUT' },
+    { name: 'CRUMB SQUAD', sub: 'SNACK AND VIOLENCE' },
+    { name: 'THE FEATHER THREE', sub: 'CATCH US IF YOU CAN' },
+    { name: 'GEESE GONE WILD', sub: 'CHAOS INCOMING' },
+  ];
 
   function spawnGroup() {
     const left = e.queue.length;
     let n = e.round === 1
       ? (Math.random() < 0.5 ? 1 : 2)
       : (Math.random() < 0.25 ? 1 : Math.random() < 0.65 ? 2 : 3);
-    n = Math.min(n, left);
+    // concurrency cap grows with the level: 2 geese airborne at L1 up to 6 at L5+
+    const cap = Math.min(6, 1 + e.round);
+    const active = e.geese.filter(g => !g.ambient && g.state !== 'fall' && g.state !== 'gone').length + e.pend.length;
+    const free = cap - active;
+    if (left <= 0 || free <= 0) { e.groupWait = 0.25; return; }
+    n = Math.min(n, left, free);
     const kinds = [];
     for (let i = 0; i < n; i++) kinds.push({ type: e.queue.shift(), idx: 10 - left + i });
     if (n === 1) {
@@ -82,8 +108,20 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         e.pend.push({ ...k, at: i * 0.15, opts: { x: e.W * (i ? 0.85 : 0.15), lean: s * rand(0.55, 0.75), side: s, bark: i === 0 } });
       });
     } else {
-      kinds.forEach((k, i) => e.pend.push({ ...k, at: 0, opts: { x: e.W * (0.2 + 0.3 * i), lean: (i - 1) * 0.5 + rand(-0.15, 0.15), side: i % 2 ? -1 : 1, bark: i === 1 } }));
-      e.banner = { text: 'AMBUSH!', sub: 'TRIO INCOMING', t: 0.6, short: true };
+      const squad = SQUAD_NAMES[Math.floor(Math.random() * SQUAD_NAMES.length)];
+      const sid = 'sq' + Math.floor(Math.random() * 1e9);
+      const fromL = Math.random() < 0.5;
+      kinds.forEach((k, i) => e.pend.push({
+        ...k, at: i * 0.35, squad, sid,
+        opts: {
+          x: e.W * (0.2 + 0.3 * i), lean: (i - 1) * 0.5 + rand(-0.1, 0.1),
+          side: i % 2 ? -1 : 1, bark: i === 1, squad: sid, sqLead: i === 0,
+          spdMult: 1.3 + e.round * 0.02,
+        },
+      }));
+      e.squads[sid] = { name: squad.name, sub: squad.sub, size: 3, killed: 0, escaped: 0, paid: false, at: e.now, fromL };
+      e.banner = { text: 'AMBUSH!', sub: squad.name + ' · 3-GOOSE SQUAD · WIPE = +2,500', t: 0.9, short: true };
+      sfx.bark('taunt');
     }
     e.groupEsc = 0;
     if (e.round >= 2 && Math.random() < 0.3) {
@@ -93,6 +131,56 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         y: e.L.hudTop + 40 + Math.random() * (e.L.skyBot - e.L.hudTop) * 0.35,
         t: 0, dx: (fromL ? 1 : -1) * Math.min(e.W, e.H) * 0.3 * 0.55,
       });
+    }
+  }
+
+  function squadKill(g) {
+    const sq = g.squad && e.squads[g.squad];
+    if (!sq || sq.paid) return;
+    sq.killed++;
+    const alive = sq.size - sq.killed - sq.escaped;
+    if (alive > 0) {
+      // squadmates enrage: faster, worth more, taunt the player
+      e.geese.forEach(o => {
+        if (o.squad === g.squad && o.state !== 'fall' && o.state !== 'gone') {
+          o.sp *= 1.35; o.rage = true; o.nextMove = 0;
+          bark(o, 'juke', true);
+          e.pops.push({ text: 'SQUAD RAGE!', x: o.x, y: o.y - 40 * e.S, t: 0, color: '#FF6FB5', size: 16 });
+        }
+      });
+    }
+    if (sq.killed >= sq.size && !sq.escaped) {
+      sq.paid = true;
+      e.rs.squads = (e.rs.squads || 0) + 1;
+      addPts(2500, g.x, g.y - 50 * e.S, 'SQUAD WIPED ' + sq.name + ' +2,500', '#FF6FB5');
+      for (let i = 0; i < 30; i++) e.parts.push({ k: 'gold', x: g.x, y: g.y, vx: rand(-320, 320) * e.S, vy: rand(-320, 140) * e.S, t: 0, life: 1 });
+      e.flash = 0.22; e.shake = 0.3; sfx.boom(); sfx.pickup();
+      e.rings.push({ x: g.x, y: g.y, t: 0 });
+    }
+  }
+
+  function squadEscape(g) {
+    const sq = g.squad && e.squads[g.squad];
+    if (!sq || sq.paid) return;
+    sq.escaped++;
+    if (sq.escaped >= sq.size) e.squads[g.squad] = null;
+  }
+
+  function squadFormation(g, dt) {
+    if (!g.squad || g.state !== 'fly' || g.type === 'speedster' || g.type === 'enforcer') return;
+    const sq = e.squads[g.squad];
+    if (!sq || sq.paid) return;
+    const mates = e.geese.filter(o => o.squad === g.squad && o.state === 'fly');
+    if (mates.length < 2) return;
+    const lead = mates.find(o => o.sqLead) || mates[0];
+    if (g !== lead) {
+      // flock behavior: trail the leader with weave offsets
+      const slot = (mates.indexOf(g)) * 0.5 + Math.sin(e.now * 4 + mates.indexOf(g) * 2.1) * 0.25;
+      const tx = lead.x - lead.dir * (30 + slot * 46) * e.S;
+      const ty = lead.y + Math.sin(e.now * 3.2 + mates.indexOf(g) * 2.6) * 26 * e.S;
+      g.vx += (Math.sign(tx - g.x) * 0.9 - g.vx) * Math.min(1, dt * 2.4);
+      g.vy += (Math.max(-0.8, Math.min(0.8, (ty - g.y) / (90 * e.S))) - g.vy) * Math.min(1, dt * 2.4);
+      if (g.rage) { g.vx += (Math.random() - 0.5) * dt * 6; g.vy += (Math.random() - 0.5) * dt * 6; }
     }
   }
 
@@ -180,6 +268,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     const p = Math.round(TYPES[g.type].pts * mult(e.streak) * (e.buff && e.buff.kind === 'fever' ? 2 : 1));
     addPts(p, g.x, g.y - 30 * e.S);
     e.rs.kills[g.type]++; e.rs.hits++;
+    squadKill(g);
     if (g.idx >= 0) { e.track[g.idx] = 'h'; }
     e.bubbles = e.bubbles.filter(b => b.g !== g);
     if (juked) { e.rs.juke++; addPts(150, g.x, g.y + 18 * e.S, 'JUKE INTERCEPT! +150', '#7FD3E8'); }
@@ -207,6 +296,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     g.state = 'gone';
     e.bubbles = e.bubbles.filter(b => b.g !== g);
     if (g.ambient) return;
+    squadEscape(g);
     if (g.idx >= 0) e.track[g.idx] = 'm';
     e.groupEsc++;
     if (!isBossRound()) {
@@ -244,13 +334,24 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   // ---------- firing ----------
   function fire(px, py, isTouch) {
-    if (e.mode !== 'play') return;
+    if (e.mode !== 'play') {
+      // taps during the resume countdown still move the reticle so aiming never feels dead
+      if (e.mode === 'countdown') {
+        e.xh.x = px; e.xh.y = py + (isTouch ? e.xh.fingerOffsetY : 0); e.xh.visible = true;
+      }
+      return;
+    }
     audioOn();
     e.xh.style = xhStyle();
     const rawY = py;
     if (isTouch) py += e.xh.fingerOffsetY;
     const fever = e.buff && e.buff.kind === 'fever';
-    if (e.reloadT > 0 || (e.shells <= 0 && !fever)) { sfx.dry(); return; }
+    if (e.reloadT > 0 || (e.shells <= 0 && !fever)) {
+      sfx.dry();
+      e.pops.push({ text: e.reloadT > 0 ? 'RELOADING…' : 'OUT OF SHELLS', x: px, y: py - 30 * e.S, t: 0, color: '#F4F1E8', size: 16 });
+      triggerCrosshairShot(e.xh, px, rawY, !!isTouch, 'miss');
+      return;
+    }
     if (!fever) e.shells--;
     sfx.blast(); e.flash = 0.1; e.shake = 0.12;
     const save = getSave();
@@ -382,6 +483,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   function moveGoose(g, dt, boostV) {
     g.t += dt; g.ph += dt * (g.type === 'speedster' ? 20 : 13);
     if (g.flipT != null) { g.flipT -= dt; if (g.flipT <= 0) g.flipT = null; }
+    squadFormation(g, dt);
     if (g.state === 'fall') { g.vy += 900 * e.S * dt; g.y += g.vy * dt; g.rot += dt * 7 * g.dir; if (g.y > e.H + 80) g.state = 'gone'; return; }
     g.juke = Math.max(0, g.juke - dt);
     if (g.roll > 0) { g.roll = Math.max(0, g.roll - dt); const p = 0.5 - g.roll; g.iframe = p > 0.17 && p < 0.33 ? 1 : 0; } else g.iframe = 0;
@@ -514,25 +616,31 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.flash = Math.max(0, e.flash - dt); e.shake = Math.max(0, e.shake - dt);
     updateCrosshair(e.xh, dt, mult(e.streak), !!(e.buff && e.buff.kind === 'fever'));
     if (e.mode !== 'play') return;
-    if (!isBossRound()) {
+    if (!isBossRound() && e.autoNextT <= 0 && !e.transitioning) {
       if (!e.geese.length && !e.pend.length && e.roundEndT <= 0) {
         const resolved = e.track.filter(t => t !== 'r').length;
         if (e.groupWait > 0) { e.groupWait -= dt; if (e.groupWait <= 0) spawnGroup(); }
-        else if (resolved >= 10) {
+        else if (resolved >= 10 && !e.rs.done) {
           e.roundEndT = 0.9;
           if (e.rs.hits === 10) { e.rs.perfect = 1; addPts(1000, e.W / 2, e.H * 0.35, 'BLOCK DOMINATION +1,000', '#FFC83D'); }
         } else {
           if (e.groupEsc > 0) showTaunt();
-          e.groupWait = e.groupEsc > 0 ? 2 : e.rushRound ? 0.25 : 0.6; e.groupEsc = 0;
+          const gap = Math.max(0.25, 0.6 * Math.pow(0.85, e.round - 1));
+          e.groupWait = e.groupEsc > 0 ? 2 : e.rushRound ? 0.25 : gap; e.groupEsc = 0;
         }
       }
+    }
+    if (e.autoNextT > 0) {
+      e.autoNextT -= dt;
+      if (e.autoNextT <= 0) { e.autoNextT = 0; publicApi.nextRound(); }
     }
     if (e.roundEndT > 0) { e.roundEndT -= dt; if (e.roundEndT <= 0) endRound(); }
     pushHud();
   }
 
   function endRound() {
-    if (e.mode !== 'play') return;
+    if (e.mode !== 'play' || e.rs.done) return;
+    e.rs.done = true; e.roundEndT = 0;
     const bossR = isBossRound();
     const passed = bossR ? e.rs.boss === 1 : e.rs.hits >= needed();
     const save = getSave();
@@ -544,7 +652,14 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       return;
     }
     e.respect = Math.min(RESPECT_START, e.respect + cfg().respectClear);
-    mode('summary');
+    e.transitioning = true;
+    const stageDone = stageOf(e.round).to === e.round;
+    e.banner = {
+      text: bossR ? 'BOSS DOWN' : stageDone ? 'STAGE CLEARED' : 'LEVEL ' + (e.round + 1),
+      sub: 'LEVEL ' + (e.round + 1) + ' · MORE GEESE · MORE CHAOS',
+      t: 0, short: true,
+    };
+    e.autoNextT = 1.2;
   }
 
   const bOf = r => BOSSES[Math.min(BOSSES.length - 1, (r / 5 - 1) | 0)];
@@ -735,7 +850,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       txt(e.banner.text, e.W / 2, e.H * 0.36, e.banner.short ? 36 : 44, '#FFC83D', -0.06, a);
       txt(e.banner.sub, e.W / 2, e.H * 0.36 + 42 * e.S, 18, '#F4F1E8', -0.06, a);
     }
-    if (e.mode === 'play' && e.xh.visible) drawCrosshair(ctx, e.xh, e.now);
+    if ((e.mode === 'play' || e.mode === 'countdown') && e.xh.visible) drawCrosshair(ctx, e.xh, e.now);
     if (e.mode === 'countdown') {
       const n = Math.ceil(e.cd / 0.4);
       txt(String(Math.max(1, n)), e.W / 2, e.H * 0.4, 90, '#FFC83D', -0.05, 0.95);
@@ -765,16 +880,21 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   // ---------- public API ----------
   const publicApi = {
     startGame() {
-      e.score = 0; e.round = 0; e.streak = 0; e.bestMult = 1; e.respect = RESPECT_START; e.whiffs = 0; e.stageName = '';
+      e.score = 0; e.round = 0; e.streak = 0; e.bestMult = 1; e.respect = RESPECT_START; e.whiffs = 0; e.stageName = ''; e.transitioning = false;
+      const prev = e.xh;
       e.xh = createCrosshair(xhStyle());
+      if (prev && prev.visible) { e.xh.x = prev.x; e.xh.y = prev.y; } else centerCrosshair();
+      e.xh.visible = true;
       this.nextRound();
     },
     nextRound() {
       e.round++;
+      e.autoNextT = 0; e.transitioning = false;
       if (stageOf(e.round).theme !== e.themeName) rebuildLayers();
-      e.rs = { kills: { hustler: 0, speedster: 0, armored: 0, enforcer: 0 }, armor: 0, juke: 0, multi: 0, perfect: 0, boss: 0, bruiser: 0, pts: 0, hits: 0, startLife: getSave().life };
+      e.rs = { kills: { hustler: 0, speedster: 0, armored: 0, enforcer: 0 }, armor: 0, juke: 0, multi: 0, perfect: 0, boss: 0, bruiser: 0, squads: 0, pts: 0, hits: 0, done: false, startLife: getSave().life };
+      e.squads = {};
       e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
-      e.taunt = null; e.boss = null; e.buff = null;
+      e.taunt = null; e.boss = null; e.buff = null; e.transitioning = false;
       e.shells = 3; e.reloadT = 0; e.missRun = 0; e.roundEndT = 0; e.bestMult = mult(e.streak);
       e.track = new Array(10).fill('r');
       const bb = bOf(e.round);
@@ -786,13 +906,14 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         const st = stageOf(e.round);
         const stageStart = e.round === st.from;
         e.rushRound = !isBossRound() && e.round % 3 !== 0 && e.round >= st.from + 2 && Math.random() < 0.25;
-        e.groupWait = e.rushRound ? 0.35 : 1.2;
+        // spawn pressure: intervals shrink 15% per level, floor 0.25s
+        e.groupWait = e.rushRound ? 0.35 : Math.max(0.25, 1.2 * Math.pow(0.85, e.round - 1));
         e.bossT = 0;
         e.bruiserT = e.round % 3 === 0 ? 1.6 : 0;
       }
       e.stageName = stageOf(e.round).name;
       e.banner = {
-        text: isBossRound() ? 'BOSS WAVE' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'ROUND ' + e.round,
+        text: isBossRound() ? 'BOSS WAVE' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
         sub: isBossRound() ? bb.name
           : e.rushRound ? 'THEY SMELL CRUMBS — MOVE FAST'
           : e.round % 3 === 0 ? 'BRUISER INBOUND · +' + fmt(cfg().points.bruiser)
@@ -817,7 +938,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       }
       e.bossT = 0; e.bruiserT = 0; e.taunt = null;
       e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
-      e.boss = null; e.taunt = null; e.banner = null; e.buff = null; e.overWhy = null;
+      e.boss = null; e.taunt = null; e.banner = null; e.buff = null; e.overWhy = null; e.autoNextT = 0; e.transitioning = false;
       mode('title');
     },
     fire,
@@ -834,7 +955,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         base += p;
         if (c || (t === 'armored' && e.rs.armor) || (!bossR && t === 'hustler')) rows.push([TYPES[t].name, c, p]);
       });
-      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Bruiser bounty', e.rs.bruiser, cfg().points.bruiser], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts]]
+      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Squad wipe', e.rs.squads, 2500], ['Bruiser bounty', e.rs.bruiser, cfg().points.bruiser], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts]]
         .forEach(([n, c, v]) => { if (c) { rows.push([n, c, c * v]); base += c * v; } });
       const heat = Math.max(0, e.rs.pts - base);
       if (heat > 0) rows.push(['Street Heat & fever bonus', e.bestMult.toFixed(1) + 'x', heat]);
@@ -869,31 +990,49 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   const rankPerk = i => ['Default reticle', 'Neon crosshair + snapback reticle', 'Chunky gold chain reticle + 808 bass boom', 'Golden shell reticle + low-rider pond scenery', 'Diamond grillz emblem + boombox blast'][i];
 
   // ---------- loop & input ----------
+  // Schedule the next frame first, and isolate update/draw, so one bad frame can never freeze
+  // the game (which used to leave no crosshair and no firing until a reload).
+  let frameErrors = 0;
   function frame(t) {
-    const dt = Math.min(0.05, (t - e.last) / 1000);
-    e.last = t;
-    update(dt);
-    draw();
     e.raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.05, Math.max(0, (t - e.last) / 1000));
+    e.last = t;
+    try { update(dt); } catch (err) { if (frameErrors++ < 5) console.error('[gangta] update failed', err); }
+    try { draw(); } catch (err) { if (frameErrors++ < 5) console.error('[gangta] draw failed', err); }
   }
 
-  canvas.addEventListener('pointerdown', ev => {
+  // ---------- input ----------
+  // Taps anywhere on the play field fire, even if a non-interactive layer (speech bubble, HUD
+  // panel, banner) sits on top of the canvas. Buttons, links, forms and menus keep their taps.
+  const INTERACTIVE = 'button, a, input, textarea, select, label, [role="button"], [role="tab"], .scr, .admin';
+  const inPlay = () => e.mode === 'play' || e.mode === 'countdown';
+  let lastFire = { id: -1, t: 0 };
+  function onPointerDown(ev) {
+    if (!inPlay()) return;
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
-    ev.preventDefault();
-    fire(ev.clientX, ev.clientY, ev.pointerType !== 'mouse');
-  });
+    const tgt = ev.target;
+    if (tgt !== canvas && tgt && tgt.closest && tgt.closest(INTERACTIVE)) return;
+    // the same physical tap can reach both listeners; fire once
+    if (ev.pointerId === lastFire.id && ev.timeStamp - lastFire.t < 30) return;
+    lastFire = { id: ev.pointerId, t: ev.timeStamp };
+    if (ev.cancelable) ev.preventDefault();
+    try { fire(ev.clientX, ev.clientY, ev.pointerType !== 'mouse'); }
+    catch (err) { console.error('[gangta] fire failed', err); }
+  }
+  canvas.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointerdown', ev => { if (ev.target !== canvas) onPointerDown(ev); }, { capture: true });
   canvas.addEventListener('pointermove', ev => {
-    if (ev.pointerType === 'mouse') {
-      e.aim = { x: ev.clientX, y: ev.clientY };
-      e.xh.x = ev.clientX; e.xh.y = ev.clientY; e.xh.visible = true; e.xh.style = xhStyle();
-    }
+    e.aim = { x: ev.clientX, y: ev.clientY };
+    const lift = ev.pointerType !== 'mouse' ? e.xh.fingerOffsetY : 0;
+    e.xh.x = ev.clientX; e.xh.y = ev.clientY + lift; e.xh.visible = true; e.xh.style = xhStyle();
   });
   canvas.addEventListener('pointerleave', () => { e.aim = null; });
   window.addEventListener('resize', resize);
-  document.addEventListener('visibilitychange', () => { if (document.hidden && e.mode === 'play') mode('pause'); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && (e.mode === 'play' || e.mode === 'countdown')) mode('pause'); });
   window.addEventListener('keydown', ev => {
     if ((ev.key === 'Escape' || ev.key === 'p') && e.mode === 'play') mode('pause');
     else if (ev.key === 'Escape' && e.mode === 'pause') publicApi.resume();
+    else if (ev.key === ' ' && e.mode === 'play' && e.aim) { ev.preventDefault(); fire(e.aim.x, e.aim.y, false); }
   });
 
   resize();
