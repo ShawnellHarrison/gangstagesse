@@ -10,6 +10,9 @@ export const DEFAULTS = Object.freeze({
   maxMultiplier: 10,
   bossHitsPerPart: 4,
   bossTime: 30,
+  gameSpeed: 100,
+  paceRamp: 4,
+  paceCap: 40,
   points: Object.freeze({ hustler: 500, speedster: 900, armored: 1200, enforcer: 1500, boss: 10000, bruiser: 3000 }),
   taunts: Object.freeze([...BARKS.taunt]),
   announcement: '',
@@ -24,6 +27,9 @@ export const NUMBER_FIELDS = [
   ['maxMultiplier', 'Max streak multiplier (x)', 2, 20, 1, ''],
   ['bossHitsPerPart', 'Boss hits per weak spot', 1, 15, 1, 'Each boss has 3 weak spots'],
   ['bossTime', 'Seconds before a boss escapes', 10, 90, 1, 'Lower = harder'],
+  ['gameSpeed', 'Overall goose speed (%)', 50, 150, 5, '100 = normal. Lower = slower, calmer game'],
+  ['paceRamp', 'Speed-up per level (%)', 0, 15, 1, 'How much faster geese get each level'],
+  ['paceCap', 'Max level speed-up (%)', 0, 150, 5, 'Geese never get faster than this, however high the level'],
 ];
 
 export const POINT_FIELDS = [

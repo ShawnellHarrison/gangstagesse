@@ -102,6 +102,8 @@ export const sfx = {
   pickup() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.08, 'square', 0.18, null, i * 0.06)); },
   dry() { tone(900, 0.03, 'square', 0.08); },
   reload() { noise(0.04, 0.3, 4000, 0, null, 'highpass'); noise(0.04, 0.3, 4000, 0.18, null, 'highpass'); },
+  // 808 Drop Pack: a sub-bass slide under every takedown
+  drop808() { tone(70, 0.75, 'sine', 0.8, 32); tone(140, 0.08, 'square', 0.12, 70); noise(0.03, 0.25, 6000, 0, null, 'highpass'); },
   boom() { noise(0.7, 0.6, 900); tone(90, 0.6, 'sine', 0.6, 30); },
   miss() { tone(220, 0.12, 'triangle', 0.15, 160); },
   whiff() { steps([400, 300, 200, 140], 0.08, 'sawtooth', 0.16, ['bandpass', 600]); noise(0.3, 0.2, 600, 0, null, 'lowpass', 200); },

@@ -18,6 +18,17 @@ export function getReticlePalette(style, multiplier) {
       return { primary: '#fbbf24', secondary: '#f59e0b', glow: 'rgba(251, 191, 36, 0.5)', ringDash: [] };
     case 'golden_shell':
       return { primary: '#fde047', secondary: '#fb7185', glow: 'rgba(253, 224, 71, 0.55)', ringDash: [12, 5] };
+    // Block Shop crosshairs (looks only)
+    case 'xh_gold':
+      return { primary: '#FFD24A', secondary: '#B8860B', glow: 'rgba(255, 210, 74, 0.6)', ringDash: [3, 3], chain: true };
+    case 'xh_graffiti':
+      return { primary: '#FF2A85', secondary: '#00F5D4', glow: 'rgba(255, 42, 133, 0.5)', ringDash: [14, 4, 2, 4], drips: true };
+    case 'xh_thermal':
+      return { primary: '#FF5A1F', secondary: '#FFE14D', glow: 'rgba(255, 90, 31, 0.55)', ringDash: [], thermal: true };
+    case 'xh_diamond':
+      return { primary: '#DFF6FF', secondary: '#7FD3E8', glow: 'rgba(223, 246, 255, 0.75)', ringDash: [5, 3], sparkle: true };
+    case 'xh_founder':
+      return { primary: '#B48CFF', secondary: '#FFC83D', glow: 'rgba(180, 140, 255, 0.65)', ringDash: [10, 3], sparkle: true, chain: true };
     case 'diamond_grill':
       return { primary: '#e0f2fe', secondary: '#facc15', glow: 'rgba(224, 242, 254, 0.65)', ringDash: [6, 4] };
     default:
@@ -139,6 +150,38 @@ export function drawCrosshair(ctx, state, timeSeconds) {
     ctx.lineWidth = 2.5;
     ctx.lineCap = 'round';
     ctx.stroke();
+  }
+
+  // Shop crosshair extras
+  if (palette.thermal) {
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, radius * 0.9);
+    g.addColorStop(0, 'rgba(255, 60, 20, 0.35)'); g.addColorStop(1, 'rgba(255, 60, 20, 0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, radius * 0.9, 0, Math.PI * 2); ctx.fill();
+  }
+  if (palette.drips) {
+    ctx.fillStyle = palette.primary;
+    [-0.6, 0.15, 0.7].forEach((a, i) => {
+      const x = Math.cos(Math.PI / 2 + a) * radius, y = Math.sin(Math.PI / 2 + a) * radius;
+      const len = 6 + ((timeSeconds * 3 + i) % 1) * 7;
+      ctx.fillRect(x - 1.5, y, 3, len); ctx.beginPath(); ctx.arc(x, y + len, 2.4, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+  if (palette.chain) {
+    ctx.strokeStyle = palette.secondary; ctx.lineWidth = 2;
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * Math.PI * 2 + timeSeconds * 0.5;
+      ctx.beginPath(); ctx.ellipse(Math.cos(a) * (radius + 5), Math.sin(a) * (radius + 5), 3.2, 2, a, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  if (palette.sparkle) {
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2 + Math.PI / 4;
+      const tw = 0.5 + 0.5 * Math.sin(timeSeconds * 6 + i * 1.7);
+      const s = 3 + tw * 4, x = Math.cos(a) * (radius + 8), y = Math.sin(a) * (radius + 8);
+      ctx.fillStyle = `rgba(255,255,255,${0.4 + tw * 0.6})`;
+      ctx.beginPath(); ctx.moveTo(x, y - s); ctx.lineTo(x + s * 0.3, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s * 0.3, y); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x - s, y); ctx.lineTo(x, y + s * 0.3); ctx.lineTo(x + s, y); ctx.lineTo(x, y - s * 0.3); ctx.closePath(); ctx.fill();
+    }
   }
 
   // Center precision pip

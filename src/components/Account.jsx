@@ -5,6 +5,20 @@ import {
   updatePassword, signOut, setDisplayName, getLeaderboard,
 } from '../lib/cloud.js';
 
+// Leaderboard flair from the Block Shop (the server only sends flair a player really owns)
+function Flair({ kind }) {
+  const label = { flair_crown: 'Crown', flair_flame: 'Flame', flair_founder: 'Founder' }[kind] || 'Flair';
+  return (
+    <span className="fl" role="img" aria-label={label} title={label}>
+      <svg width="18" height="18" viewBox="0 0 64 64" aria-hidden="true">
+        {kind === 'flair_flame'
+          ? <path d="M32 6 C42 20 52 26 48 42 C46 52 38 58 32 58 C22 58 14 50 16 38 C18 30 26 28 26 18 C30 22 32 28 32 30 C34 24 34 14 32 6Z" fill="#FF6A1F" />
+          : <path d="M8 46 L12 16 L24 30 L32 10 L40 30 L52 16 L56 46 Z" fill={kind === 'flair_founder' ? '#B48CFF' : '#FFC83D'} stroke="#1A1633" strokeWidth="3" />}
+      </svg>
+    </span>
+  );
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function Msg({ m }) {
@@ -157,9 +171,10 @@ export function LeaderboardScreen({ session, onClose, onLogin }) {
         {rows && rows.length > 0 && (
           <ol className="lb">
             {rows.map(r => (
-              <li key={r.rank} className={r.is_me ? 'me' : ''}>
+              <li key={r.rank} className={(r.is_me ? 'me' : '') + (r.founder ? ' founder' : '')}>
                 <span className="rk">{r.rank}</span>
                 <span className="nm">{r.display_name}{r.is_me ? ' (you)' : ''}</span>
+                {r.flair || r.founder ? <Flair kind={r.flair || 'flair_founder'} /> : null}
                 <span className="rd">R{r.round}</span>
                 <span className="sc">{fmt(r.score)}</span>
               </li>

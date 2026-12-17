@@ -1,5 +1,6 @@
 import { RANKS, fmt } from '../game/save.js';
 import { TYPES, BOSSES } from '../game/types.js';
+import { SHELL_SKINS } from '../game/cosmetics.js';
 import { cfg } from '../game/settings.js';
 
 const gooseIcon = (fill, label) => (
@@ -22,7 +23,7 @@ export function TopBar({ hud, save, onPause, onMusic }) {
       <div className="pane">
         <div>
           <div className="disp score" style={hud.fever ? { color: '#FFE14D' } : null}>{fmt(hud.score)}</div>
-          <div className="sub">MULT {hud.mult}x · ROUND {hud.round}{hud.stage ? <span className="stg"> · {hud.stage}</span> : null}</div>
+          <div className="sub">{hud.frenzy ? 'FRENZY · ' : ''}MULT {hud.mult}x · ROUND {hud.round}{hud.stage ? <span className="stg"> · {hud.stage}</span> : null}</div>
         </div>
         <div className="r">
           <span className="hi">HIGH {fmt(Math.max(save.high, hud.score))}</span>
@@ -42,8 +43,8 @@ export function BottomTray({ hud }) {
       <div className="tin">
         <div className="row">
           <div className="shells" aria-label={reloading ? 'Reloading' : `${hud.shells} of 3 shells`}>
-            <span className="lab" style={reloading ? { color: 'var(--soft)' } : null}>{reloading ? 'RELOAD' : hud.fever ? 'FEVER' : 'SHELLS'}</span>
-            <span className="ss">{[0, 1, 2].map(i => <Shell key={i} on={filled(i)} />)}</span>
+            <span className="lab" style={reloading ? { color: 'var(--soft)' } : null}>{reloading ? 'RELOAD' : hud.frenzy ? 'FRENZY' : hud.fever ? 'FEVER' : 'SHELLS'}</span>
+            <span className="ss">{[0, 1, 2].map(i => <Shell key={i} on={filled(i)} skin={SHELL_SKINS[hud.shellSkin]} />)}</span>
           </div>
           <div className="rl" role="meter" aria-label="Respect" aria-valuemin={0} aria-valuemax={100} aria-valuenow={hud.respect}>
             <span className={'lab' + (low ? ' warn' : '')}>RESPECT {hud.respect}%</span>
@@ -61,16 +62,16 @@ export function BottomTray({ hud }) {
   );
 }
 
-function Shell({ on }) {
+function Shell({ on, skin }) {
   return (
     <svg width="14" height="28" viewBox="0 0 14 28" aria-hidden="true">
-      <path d="M1 10 C1 3 13 3 13 10 V26 H1 Z" fill={on ? '#FFC83D' : '#3B3360'} stroke="#1A1633" strokeWidth="1.5" />
-      <rect x="1" y="21" width="12" height="5" fill={on ? '#C9971E' : '#2E2763'} />
+      <path d="M1 10 C1 3 13 3 13 10 V26 H1 Z" fill={on ? (skin ? skin.body : '#FFC83D') : '#3B3360'} stroke="#1A1633" strokeWidth="1.5" />
+      <rect x="1" y="21" width="12" height="5" fill={on ? (skin ? skin.cap : '#C9971E') : '#2E2763'} />
     </svg>
   );
 }
 
-export function TitleScreen({ save, account, announcement, onPlay, onGuide, onMusic, onAccount, onLeaderboard }) {
+export function TitleScreen({ save, account, announcement, onPlay, onGuide, onMusic, onAccount, onLeaderboard, onShop, onFrenzy, frenzyOwned }) {
   let ri = 0;
   RANKS.forEach((r, k) => { if (save.life >= r.min) ri = k; });
   const nx = RANKS[ri + 1];
@@ -136,6 +137,20 @@ export function TitleScreen({ save, account, announcement, onPlay, onGuide, onMu
               <span style={{ minWidth: 0 }}><span className="k" style={{ display: 'block' }}>{account.signedIn ? 'SIGNED IN' : 'SAVE PROGRESS'}</span><span className="disp clip" style={{ fontSize: 16, color: 'var(--ink)' }}>{account.signedIn ? (account.name || 'ACCOUNT') : 'LOG IN'}</span></span>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" /></svg>
             </button>
+          </div>
+        )}
+        {account?.online && (
+          <div className={frenzyOwned ? 'g2' : ''}>
+            <button className="tile shop-tile" onClick={onShop}>
+              <span><span className="k" style={{ display: 'block' }}>SKINS · ARENAS · FLEX</span><span className="disp" style={{ fontSize: 16, color: 'var(--pink)' }}>BLOCK SHOP</span></span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9h16l-1.5 11h-13z M8 9V7a4 4 0 0 1 8 0v2" /></svg>
+            </button>
+            {frenzyOwned && (
+              <button className="tile" onClick={onFrenzy}>
+                <span><span className="k" style={{ display: 'block' }}>PRACTICE</span><span className="disp" style={{ fontSize: 16, color: 'var(--gold)' }}>FRENZY</span></span>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 L4 14 h7 l-2 8 9-12 h-7z" /></svg>
+              </button>
+            )}
           </div>
         )}
         <div className="box" style={{ background: 'rgba(26,22,51,.94)', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -315,7 +330,7 @@ export function SummaryScreen({ s, onNext, onHome }) {
   );
 }
 
-export function OverScreen({ o, post, online, onLogin, onLeaderboard, onReplay, onHome }) {
+export function OverScreen({ o, post, online, onLogin, onLeaderboard, onReplay, onHome, extras }) {
   const ri = o.rankIdx;
   return (
     <section className="scr dim">
@@ -342,6 +357,7 @@ export function OverScreen({ o, post, online, onLogin, onLeaderboard, onReplay, 
             ))}
           </div>
         </div>
+        {extras}
         {post && (
           <div className={'msg ' + (post.state === 'error' ? 'err' : post.state === 'ok' ? 'ok' : 'info')} role="status">
             {post.text}

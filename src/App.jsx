@@ -9,7 +9,36 @@ import { RANKS } from './game/save.js';
 import { BARKS } from './game/types.js';
 import { applySettings, cfg } from './game/settings.js';
 import { supabase, online } from './lib/supabase.js';
-import { getSettings, syncProgress, getProfile, submitScore } from './lib/cloud.js';
+import { getSettings, syncProgress, getProfile, submitScore, getCatalog, getStore, saveEquipped, awardRunBucks, doubleLastAward } from './lib/cloud.js';
+import { ShopScreen } from './components/Shop.jsx';
+import { setLoadout, loadout } from './game/cosmetics.js';
+import { adsAvailable, showRewarded, prepareAds, DISPLAY_SLOT, AD_CLIENT } from './lib/ads.js';
+import { fmt } from './game/save.js';
+
+// Game-over display ad (only when configured, and never for Remove Ads / Founder owners).
+function AdSlot() {
+  const ref = useRef(null);
+  useEffect(() => {
+    try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch { /* blocked */ }
+  }, []);
+  return (
+    <div className="adslot">
+      <ins ref={ref} className="adsbygoogle" style={{ display: 'block' }} data-ad-client={AD_CLIENT} data-ad-slot={DISPLAY_SLOT} data-ad-format="auto" data-full-width-responsive="true" />
+      <div className="k">ADVERTISEMENT</div>
+    </div>
+  );
+}
+
+// ?checkout=success|cancel when Stripe sends the player back
+function readCheckoutReturn() {
+  const url = new URL(window.location.href);
+  const state = url.searchParams.get('checkout');
+  if (!state) return null;
+  const sku = url.searchParams.get('sku');
+  ['checkout', 'sku', 'session_id'].forEach(k => url.searchParams.delete(k));
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  return { state, sku };
+}
 
 const EMPTY_HUD = {
   mode: 'title', score: 0, mult: 1, round: 0, respect: 100, shells: 3,
@@ -42,6 +71,17 @@ export default function App() {
   const pendingRef = useRef(null);
   const postedRef = useRef(null);
   const userId = session?.user?.id || null;
+
+  // Block Shop
+  const [catalog, setCatalog] = useState([]);
+  const [store, setStore] = useState(null);
+  const [shopNotice, setShopNotice] = useState(null);
+  const [shopLoading, setShopLoading] = useState(false);
+  const [reward, setReward] = useState(null);   // Bread Bucks earned this game over
+  const [reviveMsg, setReviveMsg] = useState(null);
+  const [adBusy, setAdBusy] = useState(false);
+  const checkoutRef = useRef(readCheckoutReturn());
+  const awardedRef = useRef({ runId: -1, score: 0 });
 
   useEffect(() => {
     if (screen.mode !== 'over') { setNudge(null); return; }
@@ -156,6 +196,101 @@ export default function App() {
     }
   }, [userId]);
 
+  // ---- Block Shop: catalog, what this player owns, what they have equipped ----
+  const loadCatalog = async () => {
+    if (!online || catalog.length) return catalog;
+    setShopLoading(true);
+    const { data } = await getCatalog();
+    setShopLoading(false);
+    if (data) setCatalog(data);
+    return data || [];
+  };
+  const refreshStore = async () => {
+    if (!userId) return null;
+    const { data } = await getStore();
+    if (data) setStore(data);
+    return data;
+  };
+  useEffect(() => { if (userId) refreshStore(); else setStore(null); }, [userId]);
+  useEffect(() => { setLoadout(store?.equipped || {}, store?.owned || []); }, [store]);
+  useEffect(() => { if (online && !loadout().adfree) prepareAds(); }, [store]);
+
+  // Coming back from Stripe Checkout
+  useEffect(() => {
+    const ret = checkoutRef.current;
+    if (!ret || !online) return undefined;
+    setOverlay('shop'); loadCatalog();
+    if (ret.state !== 'success') { checkoutRef.current = null; setShopNotice({ type: 'info', text: 'Checkout canceled. You were not charged.' }); return undefined; }
+    setShopNotice({ type: 'info', text: 'Payment received! Unlocking your item…' });
+    if (!userId) return undefined; // wait for the session to load
+    checkoutRef.current = null;
+    let tries = 0, stop = false;
+    const want = s => {
+      if (!s) return false;
+      if (ret.sku && ret.sku.startsWith('founder')) return !!s.founder_until && new Date(s.founder_until) > new Date();
+      if (ret.sku === 'starter_pack') return ['xh_gold', 'arena_neon', 'adfree'].every(k => s.owned.includes(k));
+      if (ret.sku === 'bundle_xh') return ['xh_gold', 'xh_graffiti', 'xh_thermal', 'xh_diamond'].every(k => s.owned.includes(k));
+      return !ret.sku || s.owned.includes(ret.sku);
+    };
+    const poll = async () => {
+      if (stop) return;
+      const s = await refreshStore();
+      if (want(s)) { setShopNotice({ type: 'ok', text: 'Unlocked! Thanks for supporting Gangta Geese.' }); return; }
+      if (++tries >= 15) { setShopNotice({ type: 'err', text: 'Your payment went through but the unlock is taking a while. It will show up shortly; reopen the shop in a minute.' }); return; }
+      setTimeout(poll, 2000);
+    };
+    poll();
+    return () => { stop = true; };
+  }, [userId]);
+
+  const equip = async (slot, sku) => {
+    if (!userId || !store) return;
+    const prev = store.equipped || {};
+    const next = { ...prev };
+    if (sku) next[slot] = sku; else delete next[slot];
+    setStore(s => ({ ...s, equipped: next }));
+    const { error } = await saveEquipped(userId, next);
+    if (error) { setStore(s => ({ ...s, equipped: prev })); setShopNotice({ type: 'err', text: error }); }
+  };
+
+  // ---- Bread Bucks for each finished run (only the new points since a Second Chance) ----
+  useEffect(() => {
+    if (screen.mode !== 'over' || !over || !userId || !online || over.frenzy) return;
+    const prev = awardedRef.current.runId === over.runId ? awardedRef.current.score : 0;
+    const delta = over.score - prev;
+    if (delta <= 0) { setReward(null); return; }
+    let live = true;
+    awardRunBucks(delta, over.round).then(({ data, error }) => {
+      if (!live) return;
+      if (error || !data) { setReward(null); return; }
+      awardedRef.current = { runId: over.runId, score: over.score };
+      setReward({ amount: data.amount, doubled: false });
+      setStore(s => (s ? { ...s, bucks: data.bucks } : s));
+    });
+    return () => { live = false; };
+  }, [screen.mode, over, userId]);
+  useEffect(() => { if (screen.mode !== 'over') { setReviveMsg(null); setReward(null); } }, [screen.mode]);
+
+  const revive = async () => {
+    setReviveMsg(null);
+    if (!loadout().adfree) {
+      setAdBusy(true);
+      const ok = await showRewarded('second_chance', { onStart: stopMusic });
+      setAdBusy(false);
+      if (!ok) { setReviveMsg('Watch the whole ad to get your Second Chance.'); return; }
+    }
+    eng().revive();
+  };
+  const doubleBucks = async () => {
+    setAdBusy(true);
+    const ok = await showRewarded('double_bucks', { onStart: stopMusic });
+    if (!ok) { setAdBusy(false); return; }
+    const { data } = await doubleLastAward();
+    setAdBusy(false);
+    if (data) { setReward(r => ({ ...r, amount: r.amount * 2, doubled: true })); setStore(s => (s ? { ...s, bucks: data.bucks } : s)); }
+  };
+  const openShop = () => { setShopNotice(null); setOverlay('shop'); loadCatalog(); if (userId) refreshStore(); };
+
   // ---- #admin route ----
   useEffect(() => {
     const onHash = () => setAdmin(isAdminRoute());
@@ -201,6 +336,9 @@ export default function App() {
           onMusic={() => persistMusic(!save.music)}
           onAccount={() => setOverlay('account')}
           onLeaderboard={() => setOverlay('leaderboard')}
+          onShop={openShop}
+          frenzyOwned={!!store?.owned?.includes('mode_frenzy')}
+          onFrenzy={() => { audioOn(); eng().startGame({ frenzy: true }); }}
         />
       )}
       {show.guide && <GuideScreen onClose={() => setScreen({ mode: 'title', data: null })} />}
@@ -229,6 +367,26 @@ export default function App() {
           onLeaderboard={() => setOverlay('leaderboard')}
           onReplay={() => { audioOn(); eng().startGame(); }}
           onHome={() => eng().goTitle()}
+          extras={(
+            <>
+              {over.canRevive && (loadout().adfree || adsAvailable()) && (
+                <button className="btn revive" disabled={adBusy} onClick={revive}>
+                  {adBusy ? 'AD PLAYING…' : loadout().adfree ? 'SECOND CHANCE · FREE' : 'SECOND CHANCE · WATCH AD'}
+                </button>
+              )}
+              {reviveMsg && <div className="msg err" role="alert">{reviveMsg}</div>}
+              {reward && (
+                <div className="msg ok reward" role="status">
+                  <span>+{fmt(reward.amount)} Bread Bucks earned{reward.doubled ? ' (doubled!)' : ''}.
+                    <button className="link" onClick={openShop}>Spend them</button></span>
+                  {!reward.doubled && adsAvailable() && (
+                    <button className="btn green" disabled={adBusy} onClick={doubleBucks}>{adBusy ? 'AD PLAYING…' : 'WATCH AD · DOUBLE IT'}</button>
+                  )}
+                </div>
+              )}
+              {DISPLAY_SLOT && AD_CLIENT && !loadout().adfree && <AdSlot />}
+            </>
+          )}
         />
       )}
       {overlay === 'account' && online && (
@@ -240,6 +398,19 @@ export default function App() {
           onProfile={setProfile}
           onRecoveryDone={() => setRecovery(false)}
           onAdmin={() => { setOverlay(null); window.location.hash = 'admin'; }}
+        />
+      )}
+      {overlay === 'shop' && online && (
+        <ShopScreen
+          catalog={catalog}
+          store={store}
+          session={session}
+          loading={shopLoading}
+          notice={shopNotice}
+          onClose={() => setOverlay(null)}
+          onLogin={() => setOverlay('account')}
+          onStore={setStore}
+          onEquip={equip}
         />
       )}
       {overlay === 'leaderboard' && online && (
