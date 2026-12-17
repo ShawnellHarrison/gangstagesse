@@ -586,7 +586,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       if (e.bruiserT > 0) { e.bruiserT -= dt; if (e.bruiserT <= 0 && !e.bruiser) spawnBruiser(); }
     }
     if (e.buff) { e.buff.t -= dt; if (e.buff.t <= 0) e.buff = null; }
-    if (e.banner) { e.banner.t += dt; if (e.banner.t > 1.8) e.banner = null; }
+    if (e.banner) { e.banner.t += dt; if (e.banner.t > (e.banner.life || 1.8)) e.banner = null; }
     if (e.taunt) { e.taunt.t += dt; if (e.taunt.t > e.taunt.dur) e.taunt = null; }
     for (let i = e.pend.length - 1; i >= 0; i--) { e.pend[i].at -= dt; if (e.pend[i].at <= 0) { const p = e.pend[i]; spawnGoose(p.type, p.idx, p.opts); e.pend.splice(i, 1); } }
     e.geese.forEach(g => moveGoose(g, dt * tsv, bv));
@@ -621,12 +621,12 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         const resolved = e.track.filter(t => t !== 'r').length;
         if (e.groupWait > 0) { e.groupWait -= dt; if (e.groupWait <= 0) spawnGroup(); }
         else if (resolved >= 10 && !e.rs.done) {
-          e.roundEndT = 0.9;
+          e.roundEndT = 1.2;
           if (e.rs.hits === 10) { e.rs.perfect = 1; addPts(1000, e.W / 2, e.H * 0.35, 'BLOCK DOMINATION +1,000', '#FFC83D'); }
         } else {
           if (e.groupEsc > 0) showTaunt();
-          const gap = Math.max(0.25, 0.6 * Math.pow(0.85, e.round - 1));
-          e.groupWait = e.groupEsc > 0 ? 2 : e.rushRound ? 0.25 : gap; e.groupEsc = 0;
+          const gap = Math.max(0.5, 0.8 * Math.pow(0.94, e.round - 1));
+          e.groupWait = e.groupEsc > 0 ? 2.4 : e.rushRound ? 0.6 : gap; e.groupEsc = 0;
         }
       }
     }
@@ -657,9 +657,9 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.banner = {
       text: bossR ? 'BOSS DOWN' : stageDone ? 'STAGE CLEARED' : 'LEVEL ' + (e.round + 1),
       sub: 'LEVEL ' + (e.round + 1) + ' · MORE GEESE · MORE CHAOS',
-      t: 0, short: true,
+      t: 0, life: 2.5, short: true,
     };
-    e.autoNextT = 1.2;
+    e.autoNextT = 2.5;
   }
 
   const bOf = r => BOSSES[Math.min(BOSSES.length - 1, (r / 5 - 1) | 0)];
@@ -846,7 +846,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     });
     e.pops.forEach(p => txt(p.text, p.x, p.y, p.size, p.color, -0.08, Math.min(1, (1.1 - p.t) * 3)));
     if (e.banner) {
-      const a = Math.min(1, e.banner.t * 4, (1.8 - e.banner.t) * 3);
+      const life = e.banner.life || 1.8;
+      const a = Math.min(1, e.banner.t * 4, (life - e.banner.t) * 3);
       txt(e.banner.text, e.W / 2, e.H * 0.36, e.banner.short ? 36 : 44, '#FFC83D', -0.06, a);
       txt(e.banner.sub, e.W / 2, e.H * 0.36 + 42 * e.S, 18, '#F4F1E8', -0.06, a);
     }
@@ -907,7 +908,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         const stageStart = e.round === st.from;
         e.rushRound = !isBossRound() && e.round % 3 !== 0 && e.round >= st.from + 2 && Math.random() < 0.25;
         // spawn pressure: intervals shrink 15% per level, floor 0.25s
-        e.groupWait = e.rushRound ? 0.35 : Math.max(0.25, 1.2 * Math.pow(0.85, e.round - 1));
+        e.groupWait = e.rushRound ? 0.6 : Math.max(0.5, 1.4 * Math.pow(0.94, e.round - 1));
         e.bossT = 0;
         e.bruiserT = e.round % 3 === 0 ? 1.6 : 0;
       }
