@@ -1,3 +1,5 @@
+import { drawDrip } from './crews.js';
+
 const INK = '#1A1633';
 
 const P = s => new Path2D(s);
@@ -115,6 +117,7 @@ export function drawBird(ctx, type, x, y, k, dir, ph, o = {}) {
       ctx.beginPath(); ctx.arc(108 + Math.cos(an) * 16, 2 + Math.sin(an) * 5, 3, 0, 7); ctx.fill();
     }
   }
+  if (o.crew) drawDrip(ctx, type, o.crew, ph, o); // this level's crew drip
   ctx.save(); ctx.translate(53, 42); ctx.rotate(a); ctx.translate(-53, -42); sf(ctx, G.wingF, wing);
   if (type === 'hustler' || type === 'speedster') {
     ctx.strokeStyle = type === 'speedster' ? '#D9DEE8' : '#F4F1E8'; ctx.lineWidth = 3;

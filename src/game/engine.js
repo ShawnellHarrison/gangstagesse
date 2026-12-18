@@ -5,6 +5,7 @@ import { drawBird, drawFlip, drawTauntGoose, drawLoaf, drawDrone, drawReticle } 
 import { TYPES, BOSSES, STAGES, BARKS, POWERUPS, STAGE_LIST, stageOf, pickType, makeGoose } from './types.js';
 import { XH_STYLES, createCrosshair, triggerCrosshairShot, updateCrosshair, drawCrosshair } from './crosshair.js';
 import { cfg } from './settings.js';
+import { crewOf } from './crews.js';
 import { loadout, shellSkin, FX_COLORS, TRASH_TALK } from './cosmetics.js';
 
 // Block Shop arenas re-skin the backdrop (looks only).
@@ -263,7 +264,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   function bark(g, kind, force) {
     if (!force && e.bubbles.length >= 2) return;
     if (e.bubbles.some(b => b.g === g)) return;
-    e.bubbles.push({ text: pick(BARKS[kind]), g, t: 0, life: 1.3 });
+    const crewLine = e.crew && (kind === 'launch' || kind === 'juke') && Math.random() < 0.6;
+    e.bubbles.push({ text: crewLine ? pick(e.crew.lines) : pick(BARKS[kind]), g, t: 0, life: 1.3 });
     sfx.bark(kind);
   }
 
@@ -752,6 +754,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     ctx.save();
     ctx.translate(x, y); ctx.rotate(rt); ctx.globalAlpha = a;
     ctx.font = `${Math.round(size * e.S)}px Bungee, Impact, sans-serif`;
+    const maxW = e.W * 0.92, w = ctx.measureText(s).width;
+    if (w > maxW) ctx.scale(maxW / w, maxW / w); // long lines shrink to fit narrow phones
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.lineWidth = 6; ctx.strokeStyle = INK; ctx.lineJoin = 'round';
     ctx.strokeText(s, 0, 0); ctx.fillStyle = color; ctx.fillText(s, 0, 0);
@@ -784,6 +788,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         hp: g.hp, rot: g.rot, dead: g.state === 'fall', still: g.stun > 0 || g.stagger > 0,
         roll, alpha: g.iframe ? 0.5 : null, dash: g.dash > 0, stagger: g.stagger > 0, now: e.now,
         bossCfg: g.type === 'boss' ? e.boss.cfg : look, stage: g.type === 'boss' ? e.boss.stage : 0,
+        crew: g.type === 'boss' ? null : e.crew,
       });
       if (g.flipT != null && g.state !== 'fall') drawFlip(ctx, g.x, g.y, e.S * 0.9, g.dir, 0.9 - g.flipT);
     });
@@ -911,6 +916,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       const a = Math.min(1, e.banner.t * 4, (life - e.banner.t) * 3);
       txt(e.banner.text, e.W / 2, e.H * 0.36, e.banner.short ? 36 : 44, '#FFC83D', -0.06, a);
       txt(e.banner.sub, e.W / 2, e.H * 0.36 + 42 * e.S, 18, '#F4F1E8', -0.06, a);
+      if (e.banner.crew) {
+        const pop = 1 + Math.max(0, 0.25 - Math.abs(e.banner.t - 0.5)) * 1.2; // little punch-in
+        txt(e.banner.crew.name, e.W / 2, e.H * 0.36 + 78 * e.S, 20 * pop, e.banner.crew.color, -0.06, a);
+        txt('JUST ROLLED UP', e.W / 2, e.H * 0.36 + 104 * e.S, 13, '#F4F1E8', -0.06, a);
+      }
     }
     if ((e.mode === 'play' || e.mode === 'countdown') && e.xh.visible) drawCrosshair(ctx, e.xh, e.now);
     if (e.mode === 'countdown') {
@@ -978,6 +988,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         e.bruiserT = e.round % 3 === 0 ? 1.6 : 0;
       }
       e.stageName = stageOf(e.round).name;
+      e.crew = crewOf(e.round);
       e.banner = {
         text: isBossRound() ? 'BOSS WAVE' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
         sub: isBossRound() ? bb.name
@@ -986,6 +997,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
           : e.round === stageOf(e.round).from ? stageOf(e.round).name + ' · ' + stageOf(e.round).tag
           : 'HIT ' + needed() + ' OF 10',
         t: 0,
+        crew: e.crew, life: e.crew ? 2.6 : 1.8,
       };
       mode('play');
     },
