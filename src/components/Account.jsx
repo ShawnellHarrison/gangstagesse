@@ -155,9 +155,42 @@ export function AccountScreen({ session, profile, recovery, onClose, onProfile, 
   );
 }
 
-export function LeaderboardScreen({ session, onClose, onLogin }) {
+export const GIFTS = [
+  { kind: 'bread', name: 'Bread', price: 1, color: '#E9B160' },
+  { kind: 'chain', name: 'Gold Chain', price: 10, color: '#FFC83D' },
+  { kind: 'crown', name: 'Crown', price: 50, color: '#FFD24A' },
+  { kind: 'rain', name: 'Bread Rain', price: 100, color: '#9BE38A' },
+];
+
+export function GiftIcon({ kind, size = 18 }) {
+  const body = {
+    bread: <path d="M10 36 C6 18 18 12 32 12 C46 12 58 18 54 36 L54 52 L10 52 Z" fill="#E9B160" stroke="#1A1633" strokeWidth="4" />,
+    chain: <g fill="none" stroke="#FFC83D" strokeWidth="6"><path d="M12 14 Q32 50 52 14" strokeDasharray="7 4" /><circle cx="32" cy="44" r="9" fill="#FFC83D" stroke="#1A1633" strokeWidth="3" /></g>,
+    crown: <path d="M8 46 L12 16 L24 30 L32 10 L40 30 L52 16 L56 46 Z" fill="#FFD24A" stroke="#1A1633" strokeWidth="4" strokeLinejoin="round" />,
+    rain: <g>{[[14, 14], [36, 8], [22, 34], [46, 30], [30, 52]].map(([x, y], i) => <rect key={i} x={x - 9} y={y - 5} width="18" height="10" fill="#9BE38A" stroke="#1F5E24" strokeWidth="2" transform={`rotate(${i * 25 - 20} ${x} ${y})`} />)}</g>,
+  }[kind];
+  return <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">{body}</svg>;
+}
+
+export function LeaderboardScreen({ session, onClose, onLogin, crumbs, onCrumbs, onBuyCrumbs, sendGift }) {
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState(null);
+  const [giftFor, setGiftFor] = useState(null);
+  const [giftMsg, setGiftMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [burst, setBurst] = useState(null);
+  const give = async (row, g) => {
+    if ((crumbs || 0) < g.price) { setGiftMsg({ type: 'err', text: `You need ${g.price} Golden Crumbs.` }); return; }
+    setBusy(true); setGiftMsg(null);
+    const { data, error } = await sendGift(row.pid, g.kind);
+    setBusy(false);
+    if (error) { setGiftMsg({ type: 'err', text: error }); return; }
+    onCrumbs && onCrumbs(data.crumbs);
+    setRows(rs => rs.map(r => (r.pid === row.pid ? { ...r, gifts: data.received, top_gift: r.top_gift && GIFTS.find(x => x.kind === r.top_gift).price >= g.price ? r.top_gift : g.kind } : r)));
+    setGiftMsg({ type: 'ok', text: `You sent ${row.display_name} a ${g.name}!` });
+    setBurst({ pid: row.pid, kind: g.kind, at: Date.now() });
+    setGiftFor(null);
+  };
   const load = () => { setErr(null); getLeaderboard(25).then(({ data, error }) => { if (error) setErr(error); else setRows(data || []); }); };
   useEffect(load, []);
   return (
@@ -175,12 +208,41 @@ export function LeaderboardScreen({ session, onClose, onLogin }) {
                 <span className="rk">{r.rank}</span>
                 <span className="nm">{r.display_name}{r.is_me ? ' (you)' : ''}</span>
                 {r.flair || r.founder ? <Flair kind={r.flair || 'flair_founder'} /> : null}
+                {r.gifts > 0 && (
+                  <span className={'gf' + (burst && burst.pid === r.pid ? ' pop' : '')} key={burst && burst.pid === r.pid ? burst.at : 'g'} title={`${fmt(r.gifts)} crumbs in gifts`}>
+                    <GiftIcon kind={r.top_gift || 'bread'} size={16} />{fmt(r.gifts)}
+                  </span>
+                )}
                 <span className="rd">R{r.round}</span>
                 <span className="sc">{fmt(r.score)}</span>
+                {session && !r.is_me && r.pid && (
+                  <button className="gift-btn" aria-label={`Send ${r.display_name} a gift`} aria-expanded={giftFor === r.pid}
+                    onClick={() => { setGiftMsg(null); setGiftFor(giftFor === r.pid ? null : r.pid); }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="9" width="18" height="12" rx="2" /><path d="M3 13h18M12 9v12M12 9C9 9 7 7 8 5s4 0 4 4c0-4 3-6 4-4s-1 4-4 4" /></svg>
+                  </button>
+                )}
+                {giftFor === r.pid && (
+                  <div className="gift-pick" role="group" aria-label="Pick a gift">
+                    {GIFTS.map(g => (
+                      <button key={g.kind} disabled={busy} onClick={() => give(r, g)}>
+                        <GiftIcon kind={g.kind} size={26} />
+                        <span>{g.name}</span>
+                        <b>{g.price}</b>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </li>
             ))}
           </ol>
         )}
+        {session && (
+          <div className="k" style={{ textAlign: 'center' }}>
+            Tap the gift icon to send a player a gift. You have <b style={{ color: 'var(--gold)' }}>{fmt(crumbs || 0)}</b> Golden Crumbs.
+            {' '}<button className="link" onClick={onBuyCrumbs}>Get crumbs</button>
+          </div>
+        )}
+        {giftMsg && <div className={'msg ' + giftMsg.type} role={giftMsg.type === 'err' ? 'alert' : 'status'}>{giftMsg.text}</div>}
         {!session && <button className="btn alt" onClick={onLogin}>LOG IN TO GET ON THE BOARD</button>}
         <button className="btn" onClick={onClose}>BACK</button>
       </div>

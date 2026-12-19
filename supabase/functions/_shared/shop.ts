@@ -147,7 +147,7 @@ export async function createCheckout(req: Request, deps: Deps): Promise<Response
     if (item.mode === 'subscription') {
       const subs = await db(deps, 'GET', `subscriptions?user_id=eq.${user.id}&select=status`);
       if (subs?.[0] && ['active', 'trialing', 'past_due'].includes(subs[0].status)) throw new HttpError(409, 'You already have the Founder Pass');
-    } else if (!item.grant_days) {
+    } else if (!item.grant_days && item.kind !== 'coins') { // coin packs can be bought again and again
       const unlocks: string[] = item.grants?.length ? item.grants : [item.sku];
       if (unlocks.every((s) => owned.includes(s))) throw new HttpError(409, 'You already own that');
     }

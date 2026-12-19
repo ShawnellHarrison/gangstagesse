@@ -3,7 +3,7 @@ import { fmt } from '../game/save.js';
 import { DEFAULTS, NUMBER_FIELDS, POINT_FIELDS, sanitize, applySettings } from '../game/settings.js';
 import {
   adminListPlayers, adminUpdatePlayer, adminListScores, adminSetScoreHidden,
-  adminDeleteScore, adminSaveSettings, getSettings,
+  adminDeleteScore, adminSaveSettings, getSettings, adminListShoutouts, adminHideShoutout,
 } from '../lib/cloud.js';
 
 const when = iso => (iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
@@ -32,12 +32,13 @@ export function AdminPanel({ online, session, profile, onClose, onLogin }) {
   else body = (
     <>
       <div className="tabs" role="tablist">
-        {[['players', 'PLAYERS'], ['scores', 'SCORES'], ['settings', 'GAME SETTINGS']].map(([k, l]) => (
+        {[['players', 'PLAYERS'], ['scores', 'SCORES'], ['shoutouts', 'SHOUTOUTS'], ['settings', 'GAME SETTINGS']].map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
       {tab === 'players' && <Players me={session.user.id} />}
       {tab === 'scores' && <Scores />}
+      {tab === 'shoutouts' && <Shoutouts />}
       {tab === 'settings' && <Settings me={session.user.id} />}
     </>
   );
@@ -140,6 +141,38 @@ function Scores() {
                   <button className="mini" onClick={() => hide(r.id, !r.hidden)}>{r.hidden ? 'Show' : 'Hide'}</button>
                   <button className="mini" onClick={() => { if (window.confirm('Delete this score for good?')) del(r.id); }}>Delete</button>
                 </span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Shoutouts() {
+  const [rows, err, reload, setRows] = useLoad(() => adminListShoutouts());
+  const [note, setNote] = useState(null);
+  const hide = async (id, hidden) => {
+    const { error } = await adminHideShoutout(id, hidden);
+    if (error) setNote({ type: 'err', text: error }); else setRows(rs => rs.map(r => (r.id === id ? { ...r, hidden } : r)));
+  };
+  return (
+    <section className="adm-sec">
+      <div className="row"><span className="k">Newest 100 Shoutout Geese (50 Golden Crumbs each). Hide one to stop it flying in other players' games. To stop a player for good, ban them in Players.</span><button className="btn alt small" onClick={reload}>REFRESH</button></div>
+      {err && <div className="msg err">{err}</div>}
+      {note && <div className={'msg ' + note.type}>{note.text}</div>}
+      {!rows && !err && <div className="k">Loading…</div>}
+      {rows && rows.length === 0 && <div className="box">No shoutouts yet.</div>}
+      <div className="scroll">
+        <table className="t adm">
+          <thead><tr><th scope="col" style={{ width: '50%' }}>NAME SHOWN</th><th scope="col" style={{ width: '25%' }}>WHEN</th><th scope="col" style={{ width: '25%' }}>ACTIONS</th></tr></thead>
+          <tbody>
+            {(rows || []).map(r => (
+              <tr key={r.id} className={r.hidden ? 'banned' : ''}>
+                <th scope="row">{r.display_name}{r.hidden ? <span className="tag red">HIDDEN</span> : null}</th>
+                <td>{when(r.created_at)}</td>
+                <td><span className="acts"><button className="mini" onClick={() => hide(r.id, !r.hidden)}>{r.hidden ? 'Show' : 'Hide'}</button></span></td>
               </tr>
             ))}
           </tbody>

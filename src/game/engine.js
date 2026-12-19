@@ -35,6 +35,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     aim: null, rs: null, hudKey: '', raf: 0, last: performance.now(),
     xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0, autoNextT: 0,
     frenzy: false, revived: false, overKind: null, rain: [],
+    shoutQ: [], shout: null,
   };
 
   const xhStyle = () => loadout().crosshair || XH_STYLES[rankIdx(getSave().life)];
@@ -762,6 +763,43 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     ctx.restore();
   }
 
+  // ---------- Shoutout Goose: a player's name flies across the sky (can't be shot) ----------
+  const SHOUT_CREW = { color: '#FFC83D', items: ['bigchain', 'grill'] };
+  function updateShout(dt) {
+    if (e.mode === 'pause' || e.mode === 'over') return;
+    if (!e.shout && e.shoutQ.length) {
+      const name = e.shoutQ.shift();
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      e.shout = { name, dir, x: dir > 0 ? -60 * e.S : e.W + 60 * e.S, y: e.H * 0.16, t: 0, ph: 0 };
+      sfx.honk(0, true);
+    }
+    const sh = e.shout;
+    if (!sh) return;
+    sh.t += dt; sh.ph += dt * 12;
+    sh.x += sh.dir * (e.W + 520 * e.S) / 6 * dt; // about 6 seconds across
+    if ((sh.dir > 0 && sh.x > e.W + 480 * e.S) || (sh.dir < 0 && sh.x < -480 * e.S)) e.shout = null;
+  }
+  function drawShout() {
+    const sh = e.shout;
+    if (!sh) return;
+    const y = sh.y + Math.sin(sh.t * 3) * 6 * e.S;
+    const label = 'SHOUTOUT: ' + sh.name.toUpperCase();
+    ctx.save();
+    ctx.font = `${Math.round(15 * e.S)}px Bungee, Impact, sans-serif`;
+    const w = ctx.measureText(label).width + 24 * e.S, h = 28 * e.S;
+    const bx = sh.dir > 0 ? sh.x - 70 * e.S - w : sh.x + 70 * e.S;
+    // tow rope from beak... well, from the feet
+    ctx.strokeStyle = '#F4F1E8'; ctx.lineWidth = 2 * e.S;
+    ctx.beginPath(); ctx.moveTo(sh.x - sh.dir * 20 * e.S, y + 10 * e.S); ctx.lineTo(sh.dir > 0 ? bx + w : bx, y + 4 * e.S); ctx.stroke();
+    const wave = Math.sin(sh.t * 8) * 2 * e.S;
+    ctx.fillStyle = '#FF4FA3'; ctx.strokeStyle = INK; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(bx, y - h / 2 + wave, w, h, 8 * e.S); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#FFF3C4'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + w / 2, y + wave + 1);
+    ctx.restore();
+    drawBird(ctx, 'hustler', sh.x, y, e.S * 0.8, sh.dir, sh.ph, { crew: SHOUT_CREW });
+  }
+
   function draw() {
     ctx.setTransform(e.DPR, 0, 0, e.DPR, 0, 0);
     ctx.save();
@@ -911,6 +949,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       ctx.fill(); ctx.globalAlpha = 1;
     });
     e.pops.forEach(p => txt(p.text, p.x, p.y, p.size, p.color, -0.08, Math.min(1, (1.1 - p.t) * 3)));
+    drawShout();
     if (e.banner) {
       const life = e.banner.life || 1.8;
       const a = Math.min(1, e.banner.t * 4, (life - e.banner.t) * 3);
@@ -1020,6 +1059,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       mode('title');
     },
     fire,
+    // Shoutout Goose (queued; one in the sky at a time, at most 6 waiting)
+    shoutout(name) { if (name && e.shoutQ.length < 6) e.shoutQ.push(String(name).slice(0, 24)); },
     // Second Chance: once per run, after Respect hits zero or a failed level.
     canRevive() { return e.mode === 'over' && !e.revived && !e.frenzy && e.round >= 1; },
     revive() {
@@ -1099,6 +1140,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     const dt = Math.min(0.05, Math.max(0, (t - e.last) / 1000));
     e.last = t;
     try { update(dt); } catch (err) { if (frameErrors++ < 5) console.error('[gangta] update failed', err); }
+    try { updateShout(dt); } catch { /* cosmetic */ }
     try { draw(); } catch (err) { if (frameErrors++ < 5) console.error('[gangta] draw failed', err); }
   }
 

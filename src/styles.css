@@ -255,3 +255,20 @@ input, textarea { -webkit-user-select: text; user-select: text; touch-action: au
 .adslot .k { text-align: center; font-size: 9px; }
 .lb .fl { flex: none; display: inline-flex; }
 .lb li.founder .nm { color: #D7C4FF; }
+
+/* Golden Crumbs: gifts and shoutouts */
+.lb li { flex-wrap: wrap; position: relative; }
+.lb .gf { display: inline-flex; align-items: center; gap: 3px; font: 400 11px Bungee, sans-serif; color: var(--gold); }
+.lb .gf.pop { animation: giftpop .7s ease-out; }
+@keyframes giftpop { 0% { transform: scale(.4); } 50% { transform: scale(1.6); } 100% { transform: scale(1); } }
+.gift-btn { background: none; border: 0; color: var(--pink); cursor: pointer; min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; }
+.gift-btn:focus-visible { outline: 2px solid var(--gold); }
+.gift-pick { flex-basis: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 4px; }
+.gift-pick button { background: var(--deep); border: 2px solid var(--gold); border-radius: 10px; color: var(--cream, #F4F1E8); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; cursor: pointer; font-size: 10px; }
+.gift-pick b { font: 400 12px Bungee, sans-serif; color: var(--gold); }
+.gift-pick button:disabled { opacity: .5; }
+.gc-bal .disp { color: var(--gold) !important; }
+.sbtn.gc { background: #FFD24A; }
+.crumb-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.crumb-actions .sbtn { min-height: 48px; }
+.k.fine { font-size: 10px; text-align: center; }

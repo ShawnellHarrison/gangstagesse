@@ -3,11 +3,11 @@ import { fmt } from '../game/save.js';
 import { createCrosshair, drawCrosshair } from '../game/crosshair.js';
 import { THEMES } from '../game/scene.js';
 import { SLOT_OF, SHELL_SKINS, FX_COLORS } from '../game/cosmetics.js';
-import { spendBucks, startCheckout, openDailyCrate, openBillingPortal } from '../lib/cloud.js';
+import { spendBucks, startCheckout, openDailyCrate, openBillingPortal, sendShoutout, buyExtraCrate } from '../lib/cloud.js';
 import { adsAvailable, showRewarded } from '../lib/ads.js';
 
 const TABS = [
-  ['featured', 'HOT'], ['crosshair', 'AIM'], ['fx', 'FX'], ['shell', 'SHELLS'],
+  ['featured', 'HOT'], ['coins', 'CRUMBS'], ['crosshair', 'AIM'], ['fx', 'FX'], ['shell', 'SHELLS'],
   ['arena', 'ARENAS'], ['voice', 'VOICE'], ['flair', 'FLAIR'],
 ];
 const ARENA_THEME = { arena_neon: 'neon', arena_rain: 'rain', arena_rooftop: 'rooftop' };
@@ -84,6 +84,7 @@ function Icon({ item }) {
     mode: <path d="M36 6 L14 36 H30 L26 58 L50 26 H34 Z" fill="#FF6FB5" stroke="#1A1633" strokeWidth="3" strokeLinejoin="round" />,
     perk: <g><circle cx="32" cy="32" r="20" fill="none" stroke="#FF4D4D" strokeWidth="5" /><path d="M18 18 L46 46" stroke="#FF4D4D" strokeWidth="5" /><text x="32" y="38" textAnchor="middle" fontFamily="Bungee, Impact" fontSize="14" fill="#F4F1E8">AD</text></g>,
     pass: <path d="M32 6 L39 24 L58 24 L43 36 L49 56 L32 44 L15 56 L21 36 L6 24 L25 24 Z" fill="#B48CFF" stroke="#1A1633" strokeWidth="3" strokeLinejoin="round" />,
+    coins: <g>{[[22, 44], [42, 44], [32, 28]].map(([x, y], i) => <g key={i}><ellipse cx={x} cy={y} rx="13" ry="10" fill="#FFD24A" stroke="#1A1633" strokeWidth="3" /><path d={`M${x - 6} ${y - 2} q6 -5 12 0`} stroke="#B8860B" strokeWidth="2.5" fill="none" /></g>)}</g>,
     pack: <g><rect x="10" y="22" width="44" height="32" rx="4" fill="#FF6FB5" stroke="#1A1633" strokeWidth="3" /><rect x="28" y="22" width="8" height="32" fill="#FFC83D" /><path d="M32 22 C20 8 12 18 32 22 C52 18 44 8 32 22Z" fill="#FFC83D" stroke="#1A1633" strokeWidth="2.5" /></g>,
     crosshair: <g><circle cx="32" cy="32" r="18" fill="none" stroke="#FFC83D" strokeWidth="4" /><path d="M32 6v14M32 44v14M6 32h14M44 32h14" stroke="#FFC83D" strokeWidth="4" strokeLinecap="round" /></g>,
   }[kind];
@@ -131,8 +132,8 @@ function ItemCard({ item, owns, equipped, signedIn, busy, onBuy, onBucks, onEqui
   );
 }
 
-export function ShopScreen({ catalog, store, session, notice, onClose, onLogin, onStore, onEquip, loading }) {
-  const [tab, setTab] = useState('featured');
+export function ShopScreen({ catalog, store, session, notice, onClose, onLogin, onStore, onEquip, loading, initialTab, onShoutout }) {
+  const [tab, setTab] = useState(initialTab || 'featured');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(notice || null);
   useEffect(() => { if (notice) setMsg(notice); }, [notice]);
@@ -183,6 +184,18 @@ export function ShopScreen({ catalog, store, session, notice, onClose, onLogin, 
       : `Crate opened: +${d?.bucks_awarded || 0} Bread Bucks!`);
     if (r?.data?.store) onStore(r.data.store);
   };
+  const shout = async () => {
+    if (!signedIn) { onLogin(); return; }
+    const r = await act(() => sendShoutout(), 'Shoutout sent! Your name is flying across every game right now.');
+    if (r?.data) { onStore({ ...store, crumbs: r.data.crumbs }); onShoutout && onShoutout(r.data); }
+  };
+  const extraCrate = async () => {
+    if (!signedIn) { onLogin(); return; }
+    const r = await act(() => buyExtraCrate(), d => d?.prize
+      ? `Crate opened: ${catalog.find(c => c.sku === d.prize)?.name || d.prize}!`
+      : `Crate opened: +${d?.bucks_awarded || 0} Bread Bucks!`);
+    if (r?.data?.store) onStore(r.data.store);
+  };
   const portal = async () => {
     const r = await act(() => openBillingPortal());
     if (r?.data?.url) window.location.assign(r.data.url);
@@ -196,9 +209,15 @@ export function ShopScreen({ catalog, store, session, notice, onClose, onLogin, 
             <h2 className="disp" style={{ fontSize: 28, color: 'var(--gold)', lineHeight: 1 }}>BLOCK SHOP</h2>
             <div className="k">Looks and sound only. No pay-to-win.</div>
           </div>
-          <div className="bb-bal" aria-label="Bread Bucks balance">
-            <span className="k">BREAD BUCKS</span>
-            <span className="disp">{signedIn ? fmt(store?.bucks || 0) : '—'}</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <div className="bb-bal gc-bal" aria-label="Golden Crumbs balance">
+              <span className="k">GOLDEN CRUMBS</span>
+              <span className="disp">{signedIn ? fmt(store?.crumbs || 0) : '—'}</span>
+            </div>
+            <div className="bb-bal" aria-label="Bread Bucks balance">
+              <span className="k">BREAD BUCKS</span>
+              <span className="disp">{signedIn ? fmt(store?.bucks || 0) : '—'}</span>
+            </div>
           </div>
         </div>
 
@@ -223,6 +242,18 @@ export function ShopScreen({ catalog, store, session, notice, onClose, onLogin, 
 
         {msg && <div className={'msg ' + msg.type} role={msg.type === 'err' ? 'alert' : 'status'}>{msg.text}</div>}
 
+        {tab === 'coins' && (
+          <>
+            <div className="crumb-actions">
+              <button className="sbtn gc" disabled={busy || (signedIn && (store?.crumbs || 0) < 50)} onClick={shout}>SHOUTOUT GOOSE · 50</button>
+              <button className="sbtn gc" disabled={busy || (signedIn && (store?.crumbs || 0) < 25)} onClick={extraCrate}>EXTRA CRATE · 25</button>
+            </div>
+            <div className="k fine">
+              Shoutout Goose flies your player name across everyone's game. Send gifts from the Leaderboard.
+              Second Chance costs 10 crumbs. Golden Crumbs have no cash value and can't be cashed out.
+            </div>
+          </>
+        )}
         {loading && !catalog.length ? <div className="k" style={{ textAlign: 'center', padding: 20 }}>Loading the shop…</div> : (
           <ul className="shop-list">
             {list.map(item => (
@@ -233,7 +264,7 @@ export function ShopScreen({ catalog, store, session, notice, onClose, onLogin, 
           </ul>
         )}
         <div className="k" style={{ fontSize: 10, textAlign: 'center' }}>
-          Payments by Stripe. Earn Bread Bucks by playing: 1 per 1,000 points. Founders earn 2x.
+          Payments by Stripe. Golden Crumbs are bought; Bread Bucks are earned by playing (1 per 1,000 points, Founders 2x).
         </div>
         <button className="btn alt" onClick={onClose}>BACK TO THE BLOCK</button>
       </div>

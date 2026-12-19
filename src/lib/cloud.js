@@ -120,3 +120,12 @@ async function invoke(name, body) {
 
 export const startCheckout = sku => invoke('create-checkout', { sku, origin: window.location.origin });
 export const openBillingPortal = () => invoke('customer-portal', { origin: window.location.origin });
+
+// ---------- Golden Crumbs: shoutouts, gifts, Second Chance, extra crates ----------
+export const sendShoutout = () => wrap(() => supabase.rpc('send_shoutout'));
+export const getRecentShoutouts = afterId => wrap(() => supabase.rpc('get_recent_shoutouts', { p_after_id: afterId || 0 }));
+export const sendGift = (to, kind) => wrap(() => supabase.rpc('send_gift', { p_to: to, p_kind: kind }));
+export const reviveWithCrumbs = () => wrap(() => supabase.rpc('revive_with_crumbs'));
+export const buyExtraCrate = () => wrap(() => supabase.rpc('buy_extra_crate'));
+export const adminListShoutouts = () => wrap(() => supabase.rpc('admin_list_shoutouts'));
+export const adminHideShoutout = (id, hidden) => wrap(() => supabase.rpc('admin_hide_shoutout', { p_id: id, p_hidden: hidden }));
