@@ -9,7 +9,7 @@ import { RANKS } from './game/save.js';
 import { BARKS } from './game/types.js';
 import { applySettings, cfg } from './game/settings.js';
 import { supabase, online } from './lib/supabase.js';
-import { getSettings, syncProgress, getProfile, submitScore, getCatalog, getStore, saveEquipped, awardRunBucks, doubleLastAward } from './lib/cloud.js';
+import { getSettings, syncProgress, getProfile, submitScore, getCatalog, getStore, saveEquipped, awardRunBucks, doubleLastAward, getRecentShoutouts, reviveWithCrumbs, sendGift } from './lib/cloud.js';
 import { ShopScreen } from './components/Shop.jsx';
 import { setLoadout, loadout } from './game/cosmetics.js';
 import { adsAvailable, showRewarded, prepareAds, DISPLAY_SLOT, AD_CLIENT } from './lib/ads.js';
@@ -82,6 +82,8 @@ export default function App() {
   const [adBusy, setAdBusy] = useState(false);
   const checkoutRef = useRef(readCheckoutReturn());
   const awardedRef = useRef({ runId: -1, score: 0 });
+  const [shopTab, setShopTab] = useState(null);
+  const shoutIdRef = useRef(null);
 
   useEffect(() => {
     if (screen.mode !== 'over') { setNudge(null); return; }
@@ -219,14 +221,16 @@ export default function App() {
   useEffect(() => {
     const ret = checkoutRef.current;
     if (!ret || !online) return undefined;
-    setOverlay('shop'); loadCatalog();
+    setShopTab(ret.sku && ret.sku.startsWith('crumbs_') ? 'coins' : null); setOverlay('shop'); loadCatalog();
     if (ret.state !== 'success') { checkoutRef.current = null; setShopNotice({ type: 'info', text: 'Checkout canceled. You were not charged.' }); return undefined; }
     setShopNotice({ type: 'info', text: 'Payment received! Unlocking your item…' });
     if (!userId) return undefined; // wait for the session to load
     checkoutRef.current = null;
     let tries = 0, stop = false;
+    const coinPack = ret.sku && ret.sku.startsWith('crumbs_');
     const want = s => {
       if (!s) return false;
+      if (coinPack) return tries >= 2; // crumbs can be bought again, so give the webhook a few seconds
       if (ret.sku && ret.sku.startsWith('founder')) return !!s.founder_until && new Date(s.founder_until) > new Date();
       if (ret.sku === 'starter_pack') return ['xh_gold', 'arena_neon', 'adfree'].every(k => s.owned.includes(k));
       if (ret.sku === 'bundle_xh') return ['xh_gold', 'xh_graffiti', 'xh_thermal', 'xh_diamond'].every(k => s.owned.includes(k));
@@ -235,7 +239,7 @@ export default function App() {
     const poll = async () => {
       if (stop) return;
       const s = await refreshStore();
-      if (want(s)) { setShopNotice({ type: 'ok', text: 'Unlocked! Thanks for supporting Gangta Geese.' }); return; }
+      if (want(s)) { setShopNotice({ type: 'ok', text: coinPack ? `Golden Crumbs added! You have ${fmt(s.crumbs || 0)}.` : 'Unlocked! Thanks for supporting Gangta Geese.' }); return; }
       if (++tries >= 15) { setShopNotice({ type: 'err', text: 'Your payment went through but the unlock is taking a while. It will show up shortly; reopen the shop in a minute.' }); return; }
       setTimeout(poll, 2000);
     };
@@ -271,6 +275,39 @@ export default function App() {
   }, [screen.mode, over, userId]);
   useEffect(() => { if (screen.mode !== 'over') { setReviveMsg(null); setReward(null); } }, [screen.mode]);
 
+  // Shoutout Goose: check for new shoutouts from any player every 15 seconds
+  useEffect(() => {
+    if (!online) return undefined;
+    let stop = false;
+    const tick = async () => {
+      if (stop || document.hidden) return;
+      const { data } = await getRecentShoutouts(shoutIdRef.current || 0);
+      if (stop || !data) return;
+      const first = shoutIdRef.current == null;
+      data.forEach(sh => {
+        // on the first check only replay the last minute, not ten minutes of backlog
+        if (!first || Date.now() - new Date(sh.created_at).getTime() < 60000) eng() && eng().shoutout(sh.display_name);
+        shoutIdRef.current = Math.max(shoutIdRef.current || 0, sh.id);
+      });
+      if (first && shoutIdRef.current == null) shoutIdRef.current = 0;
+    };
+    tick();
+    const t = setInterval(tick, 15000);
+    return () => { stop = true; clearInterval(t); };
+  }, [online]);
+  const onShoutout = sh => {
+    shoutIdRef.current = Math.max(shoutIdRef.current || 0, sh.id);
+    eng() && eng().shoutout(sh.display_name);
+  };
+
+  const reviveCrumbs = async () => {
+    setReviveMsg(null); setAdBusy(true);
+    const { data, error } = await reviveWithCrumbs();
+    setAdBusy(false);
+    if (error) { setReviveMsg(error); return; }
+    setStore(s => (s ? { ...s, crumbs: data.crumbs } : s));
+    eng().revive();
+  };
   const revive = async () => {
     setReviveMsg(null);
     if (!loadout().adfree) {
@@ -289,7 +326,7 @@ export default function App() {
     setAdBusy(false);
     if (data) { setReward(r => ({ ...r, amount: r.amount * 2, doubled: true })); setStore(s => (s ? { ...s, bucks: data.bucks } : s)); }
   };
-  const openShop = () => { setShopNotice(null); setOverlay('shop'); loadCatalog(); if (userId) refreshStore(); };
+  const openShop = (tab = null) => { setShopNotice(null); setShopTab(typeof tab === 'string' ? tab : null); setOverlay('shop'); loadCatalog(); if (userId) refreshStore(); };
 
   // ---- #admin route ----
   useEffect(() => {
@@ -374,6 +411,9 @@ export default function App() {
                   {adBusy ? 'AD PLAYING…' : loadout().adfree ? 'SECOND CHANCE · FREE' : 'SECOND CHANCE · WATCH AD'}
                 </button>
               )}
+              {over.canRevive && !loadout().adfree && (store?.crumbs || 0) >= 10 && (
+                <button className="btn revive" disabled={adBusy} onClick={reviveCrumbs}>SECOND CHANCE · 10 GOLDEN CRUMBS</button>
+              )}
               {reviveMsg && <div className="msg err" role="alert">{reviveMsg}</div>}
               {reward && (
                 <div className="msg ok reward" role="status">
@@ -411,10 +451,14 @@ export default function App() {
           onLogin={() => setOverlay('account')}
           onStore={setStore}
           onEquip={equip}
+          initialTab={shopTab}
+          onShoutout={onShoutout}
         />
       )}
       {overlay === 'leaderboard' && online && (
-        <LeaderboardScreen session={session} onClose={() => setOverlay(null)} onLogin={() => setOverlay('account')} />
+        <LeaderboardScreen session={session} onClose={() => setOverlay(null)} onLogin={() => setOverlay('account')}
+          crumbs={store?.crumbs || 0} onCrumbs={n => setStore(st => (st ? { ...st, crumbs: n } : st))}
+          onBuyCrumbs={() => openShop('coins')} sendGift={sendGift} />
       )}
       {admin && (
         <AdminPanel online={online} session={session} profile={profile} onClose={closeAdmin} onLogin={() => { closeAdmin(); setOverlay('account'); }} />

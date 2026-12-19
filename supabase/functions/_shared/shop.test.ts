@@ -7,6 +7,7 @@ const items: any = {
   xh_gold: { sku: 'xh_gold', name: 'Gold-Plated Crosshair', description: 'gold', usd_cents: 99, mode: 'payment', grants: [], grant_days: null },
   starter_pack: { sku: 'starter_pack', name: 'Starter Flex Pack', description: '', usd_cents: 299, mode: 'payment', grants: ['xh_gold','arena_neon','adfree'], grant_days: null },
   founder_monthly: { sku: 'founder_monthly', name: 'Founder Pass (monthly)', description: '', usd_cents: 499, mode: 'subscription', grants: ['founder'], grant_days: null },
+  crumbs_100: { sku: 'crumbs_100', name: '100 Golden Crumbs', description: '', usd_cents: 99, mode: 'payment', grants: [], grant_days: null, kind: 'coins', coins: 100 },
   xh_founder: { sku: 'xh_founder', name: 'Founder Crosshair', usd_cents: null, mode: 'payment', grants: [] },
 };
 const fake: typeof fetch = async (input: any, init: any = {}) => {
@@ -76,6 +77,10 @@ ok(r.status === 200 && state.session.get('mode') === 'subscription' && state.ses
 state.subs = [{ status: 'active' }]; r = await createCheckout(post({ sku: 'founder_monthly' }), deps); ok(r.status === 409, 'second Founder subscription blocked'); state.subs = [];
 state.banned = true; r = await createCheckout(post({ sku: 'xh_gold' }), deps); ok(r.status === 403, 'banned player blocked'); state.banned = false;
 ok(!JSON.stringify(state.calls.filter((c: any) => !c.url.includes('stripe.com')).map((c: any) => c.headers)).includes('sk_test_x'), 'Stripe key never sent to Supabase');
+
+state.owned = ['crumbs_100']; r = await createCheckout(post({ sku: 'crumbs_100' }), deps);
+ok(r.status === 200 && state.session.get('line_items[0][price_data][unit_amount]') === '99', 'Golden Crumbs pack can be bought again (price from catalog)');
+state.owned = [];
 
 // --- webhook
 const now = 1_766_000_000_000;

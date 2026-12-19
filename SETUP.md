@@ -172,3 +172,21 @@ Until ads are set up, the ad buttons stay hidden (except for owners, who get the
   could skip the ad. The worst case is one free cosmetic a day.
 - You can give anyone an item from the SQL editor:
   `insert into entitlements (user_id, sku, source) values ('PLAYER-UUID', 'xh_gold', 'admin');`
+
+## Golden Crumbs, Shoutout Goose and Honk Gifts
+
+Golden Crumbs are coins players buy in packs through the same Stripe checkout (100 for $0.99,
+550 for $4.99, 1,200 for $9.99). They spend them a little at a time:
+
+- **Shoutout Goose (50):** their player name flies across every player's game for a few seconds.
+- **Honk Gifts (1 / 10 / 50 / 100):** bread, gold chain, crown or bread rain sent to a player on
+  the leaderboard. Gift totals show on the board. The player who receives one gets no crumbs.
+- **Second Chance (10)** and **extra crates (25)**.
+
+To turn it on, run `supabase/migrations/20261219000000_golden_crumbs.sql` in the SQL Editor
+after the two earlier files, then redeploy the checkout function so coin packs can be bought
+more than once: `supabase functions deploy create-checkout`. No new Stripe settings are needed.
+
+Golden Crumbs have no cash value and can't be cashed out or passed on as money. Refunding a pack
+in Stripe takes back whatever is left of those crumbs. Shoutouts show the player's display name
+only (no free text); hide any in **Admin > Shoutouts**, or ban the player in **Players**.
