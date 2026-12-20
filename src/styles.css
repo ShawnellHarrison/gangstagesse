@@ -272,3 +272,19 @@ input, textarea { -webkit-user-select: text; user-select: text; touch-action: au
 .crumb-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .crumb-actions .sbtn { min-height: 48px; }
 .k.fine { font-size: 10px; text-align: center; }
+
+/* Weapon slot in the bottom tray */
+.shells.wpn {
+  pointer-events: auto; position: relative; background: var(--deep); color: inherit; cursor: pointer;
+  border: 2px solid var(--gold); border-radius: 12px; padding: 4px 10px; min-height: 44px; font: inherit;
+}
+.shells.wpn:active { transform: scale(.96); }
+.shells.wpn.nudge { animation: nudge .6s ease-in-out infinite alternate; border-color: var(--pink); }
+@keyframes nudge { from { box-shadow: 0 0 0 0 rgba(255,79,163,.0); } to { box-shadow: 0 0 0 6px rgba(255,79,163,.55); } }
+.wp-hint { position: absolute; left: 0; bottom: calc(100% + 6px); background: var(--pink); color: var(--night); font: 400 11px Bungee, sans-serif; padding: 3px 8px; border-radius: 8px; white-space: nowrap; }
+.drum { position: relative; display: block; width: 70px; height: 14px; border: 2px solid var(--gold); border-radius: 5px; padding: 2px; }
+.drum b { display: block; height: 100%; background: #FFC83D; border-radius: 2px; }
+.drum em { position: absolute; inset: 0; font: 400 10px Bungee, sans-serif; font-style: normal; color: var(--night); display: flex; align-items: center; justify-content: center; }
+.kn { display: block; width: 8px; height: 24px; border-radius: 4px 4px 2px 2px; background: #3B3360; border: 1.5px solid #1A1633; }
+.kn.on { background: linear-gradient(#E5E9F0 0 62%, #C8A165 62%); }
+@media (prefers-reduced-motion: reduce) { .shells.wpn.nudge { animation: none; box-shadow: 0 0 0 4px rgba(255,79,163,.55); } }
