@@ -13,7 +13,8 @@ export const DEFAULTS = Object.freeze({
   gameSpeed: 100,
   paceRamp: 4,
   paceCap: 40,
-  points: Object.freeze({ hustler: 500, speedster: 900, armored: 1200, enforcer: 1500, boss: 10000, bruiser: 3000 }),
+  hecklerFromLevel: 11,
+  points: Object.freeze({ hustler: 500, speedster: 900, armored: 1200, enforcer: 1500, boss: 10000, bruiser: 3000, heckler: 5000 }),
   taunts: Object.freeze([...BARKS.taunt]),
   announcement: '',
 });
@@ -30,11 +31,13 @@ export const NUMBER_FIELDS = [
   ['gameSpeed', 'Overall goose speed (%)', 50, 150, 5, '100 = normal. Lower = slower, calmer game'],
   ['paceRamp', 'Speed-up per level (%)', 0, 15, 1, 'How much faster geese get each level'],
   ['paceCap', 'Max level speed-up (%)', 0, 150, 5, 'Geese never get faster than this, however high the level'],
+  ['hecklerFromLevel', 'Yo mama goose can be shot from level', 1, 50, 1, 'From this level on, hit the yo mama heckler for bonus points'],
 ];
 
 export const POINT_FIELDS = [
   ['hustler', 'Sidewalk Hustler'], ['speedster', 'Tracksuit Speedster'], ['armored', 'Armored Mallard'],
   ['enforcer', 'Shades Enforcer'], ['bruiser', 'Bruiser bounty'], ['boss', 'Boss takedown'],
+  ['heckler', 'Yo mama heckler (times your multiplier)'],
 ];
 
 const clampNum = (v, min, max, fallback) => {

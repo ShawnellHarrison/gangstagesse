@@ -166,7 +166,9 @@ export function drawTauntGoose(ctx, taunt, W, H, S, L, nowMs) {
   else if (side === 'top') { ex = W * (0.35 + slot * 0.3); ey = L.hudTop - 6 * S; ang = Math.PI; }
   else { ex = W * 0.68; ey = playBot; ang = 0; }
   const flip = side === 'bottomLeft' || side === 'left' ? -1 : 1; // face toward the middle
-  const slide = (1 - p) * 300 * k;
+  // a bounty heckler keeps ducking down and popping back up, so he's hard to hit
+  const dodge = taunt.bounty && !taunt.hit ? Math.max(0, Math.sin(taunt.t * 4.2 + 1)) : 0;
+  const slide = (1 - p) * 300 * k + dodge * 150 * k;
   // local (sprite) point -> screen point
   const toScreen = (lx, ly) => {
     const fx = (lx - 110) * k * flip, fy = (ly - 230) * k + slide;
@@ -210,7 +212,9 @@ export function drawTauntGoose(ctx, taunt, W, H, S, L, nowMs) {
   if (side === 'top') by = hy + 150 * S;                // he's upside down: bubble well below his head
   else if (sideways) { by = hy + 110 * S; bx = hx + (side === 'left' ? 1 : -1) * 60 * S; } // below him, toward the middle
   else by = hy - 40 * S;
-  return { x: bx, y: by, ax: hx, ay: hy, p };
+  const [cx0, cy0] = toScreen(108, 80); // head center
+  const [tgx, tgy] = toScreen(112, 165);  // on his chest, under the bubble, for the price tag
+  return { x: bx, y: by, ax: hx, ay: hy, p, hx: cx0, hy: cy0, hr: 42 * k, dodge, tagX: Math.max(80 * S, Math.min(W - 80 * S, tgx)), tagY: Math.max(L.hudTop + 20 * S, Math.min(H - L.tray - 20 * S, tgy)) };
 }
 
 export function drawLoaf(ctx, x, y, t, wings, k, bomb) {
