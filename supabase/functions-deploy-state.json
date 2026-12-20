@@ -1,0 +1,17 @@
+{
+  "projectId": "73711816",
+  "functions": {
+    "create-checkout": {
+      "hasChanged": false,
+      "hash": "cf06e6bfde19f4ebd2886a2dca9fe6db7ee036f00e775b8c2a5c35898d0df21613600c41f0811a2cf1c8819fe9834ad3d56350403d29444d2abba49393fdbfd1"
+    },
+    "customer-portal": {
+      "hasChanged": false,
+      "hash": "44330502238ea307662736399e4a3b2a1d4629c74628923959bb7d80b7901d9113600c41f0811a2cf1c8819fe9834ad3d56350403d29444d2abba49393fdbfd1"
+    },
+    "stripe-webhook": {
+      "hasChanged": false,
+      "hash": "64f14690915c2dcf09196b74288aeeb9367c8338db7a796b8af41a7bedff7ee913600c41f0811a2cf1c8819fe9834ad3d56350403d29444d2abba49393fdbfd1"
+    }
+  }
+}
