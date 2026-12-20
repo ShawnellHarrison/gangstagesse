@@ -174,6 +174,7 @@ const GUIDE = () => {
     ['armored', 'Armored Mallard', 'Tap 1 shatters the armor. Tap 2 before it dives away. From round 4.', fmt(p.armored)],
     ['enforcer', 'Shades Enforcer', 'Deflects head-on shots while dashing. Hit from behind or double-tap to stagger. From round 6.', fmt(p.enforcer)],
     ['armored', 'The Bruiser', 'Bounty rounds (every 3rd). Giant armored goose crossing the sky. 3 hits before he escapes.', fmt(p.bruiser)],
+    ['hustler', 'The Yo Mama Heckler', `From round ${cfg().hecklerFromLevel}, when he pops out with a yo mama joke he gets a red target. Hit his head before he ducks. Times your multiplier.`, fmt(p.heckler) + '+'],
     ['boss', 'Swan Don, Officer Gravy & Mama Crumbs', 'Stage bosses every 5th round. Break shades, then chain, then jacket. Skip the crumb bombs.', fmt(p.boss)],
   ];
 };

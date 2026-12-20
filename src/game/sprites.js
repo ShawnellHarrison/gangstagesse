@@ -149,12 +149,33 @@ export function drawFlip(ctx, x, y, k, dir, t) {
   ctx.restore();
 }
 
+// The heckler pops out from one edge of the screen: bottom-right, bottom-left, the left or right
+// side, or hanging upside down from the top. Returns where his speech bubble should go.
 export function drawTauntGoose(ctx, taunt, W, H, S, L, nowMs) {
-  const k = S * 0.85;
+  const side = taunt.side || 'bottomRight';
+  const sideways = side === 'left' || side === 'right';
+  const k = S * (sideways ? 0.72 : 0.85);
   const p = taunt.t < 0.25 ? taunt.t / 0.25 : taunt.t > taunt.dur - 0.3 ? (taunt.dur - taunt.t) / 0.3 : 1;
-  const x = W * 0.68, base = H - L.tray - 20 * S + (1 - p) * 300 * k;
+  const slot = taunt.slot == null ? 0.5 : taunt.slot;
+  const playTop = L.hudTop + 20 * S, playBot = H - L.tray - 20 * S;
+  // edge point the goose rises from, and which way is "up" for him
+  let ex, ey, ang;
+  if (side === 'bottomLeft') { ex = W * 0.32; ey = playBot; ang = 0; }
+  else if (side === 'left') { ex = 0; ey = playTop + (playBot - playTop) * (0.35 + slot * 0.3); ang = Math.PI / 2; }
+  else if (side === 'right') { ex = W; ey = playTop + (playBot - playTop) * (0.35 + slot * 0.3); ang = -Math.PI / 2; }
+  else if (side === 'top') { ex = W * (0.35 + slot * 0.3); ey = L.hudTop - 6 * S; ang = Math.PI; }
+  else { ex = W * 0.68; ey = playBot; ang = 0; }
+  const flip = side === 'bottomLeft' || side === 'left' ? -1 : 1; // face toward the middle
+  // a bounty heckler keeps ducking down and popping back up, so he's hard to hit
+  const dodge = taunt.bounty && !taunt.hit ? Math.max(0, Math.sin(taunt.t * 4.2 + 1)) : 0;
+  const slide = (1 - p) * 300 * k + dodge * 150 * k;
+  // local (sprite) point -> screen point
+  const toScreen = (lx, ly) => {
+    const fx = (lx - 110) * k * flip, fy = (ly - 230) * k + slide;
+    return [ex + fx * Math.cos(ang) - fy * Math.sin(ang), ey + fx * Math.sin(ang) + fy * Math.cos(ang)];
+  };
   ctx.save();
-  ctx.translate(x - 110 * k, base - 230 * k); ctx.scale(k, k);
+  ctx.translate(ex, ey); ctx.rotate(ang); ctx.translate(0, slide); ctx.scale(k * flip, k); ctx.translate(-110, -230);
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   sf(ctx, T.body, '#D7262B', 5);
   ctx.lineWidth = 14; ctx.strokeStyle = '#A81C22'; ctx.stroke(T.hood);
@@ -164,7 +185,8 @@ export function drawTauntGoose(ctx, taunt, W, H, S, L, nowMs) {
   ctx.setLineDash([2, 9]); ctx.lineWidth = 9; ctx.strokeStyle = '#FFC83D'; ctx.stroke(T.chain); ctx.setLineDash([]);
   ell(ctx, 110, 214, 15, 15, '#FFC83D');
   ctx.fillStyle = INK; ctx.font = '20px Bungee, Impact, sans-serif';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('$', 110, 215);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.save(); ctx.translate(110, 215); ctx.scale(flip, 1); ctx.fillText('$', 0, 0); ctx.restore();
   const wob = Math.sin(taunt.t * 10) * 0.08;
   ctx.save(); ctx.translate(176, 206); ctx.rotate(wob); ctx.translate(-176, -206);
   ctx.lineWidth = 30; ctx.strokeStyle = INK; ctx.stroke(T.wing);
@@ -184,7 +206,15 @@ export function drawTauntGoose(ctx, taunt, W, H, S, L, nowMs) {
   ctx.fill(T.cap); ctx.fill(T.brim);
   ctx.fillStyle = '#FFC83D'; ctx.beginPath(); ctx.arc(110, 38, 5, 0, 7); ctx.fill();
   ctx.restore();
-  return { x: x - 40 * S, y: base - 250 * k, ax: x - 10 * S, ay: base - 200 * k, p };
+  // bubble: next to his beak, pushed toward the middle of the screen
+  const [hx, hy] = toScreen(150, 70);
+  let bx = hx, by;
+  if (side === 'top') by = hy + 150 * S;                // he's upside down: bubble well below his head
+  else if (sideways) { by = hy + 110 * S; bx = hx + (side === 'left' ? 1 : -1) * 60 * S; } // below him, toward the middle
+  else by = hy - 40 * S;
+  const [cx0, cy0] = toScreen(108, 80); // head center
+  const [tgx, tgy] = toScreen(112, 165);  // on his chest, under the bubble, for the price tag
+  return { x: bx, y: by, ax: hx, ay: hy, p, hx: cx0, hy: cy0, hr: 42 * k, dodge, tagX: Math.max(80 * S, Math.min(W - 80 * S, tgx)), tagY: Math.max(L.hudTop + 20 * S, Math.min(H - L.tray - 20 * S, tgy)) };
 }
 
 export function drawLoaf(ctx, x, y, t, wings, k, bomb) {

@@ -6,6 +6,23 @@ import { TYPES, BOSSES, STAGES, BARKS, POWERUPS, STAGE_LIST, stageOf, pickType, 
 import { XH_STYLES, createCrosshair, triggerCrosshairShot, updateCrosshair, drawCrosshair } from './crosshair.js';
 import { cfg } from './settings.js';
 import { crewOf } from './crews.js';
+
+const TAUNT_SIDES = ['bottomRight', 'bottomLeft', 'left', 'right', 'top'];
+// Yo mama jokes from the heckler goose (PG, all about geese, bread and bad aim)
+const YO_MAMA = [
+  'YO MAMA SO SLOW, A PIGEON LAPPED HER!',
+  'YO MAMA SO BROKE, SHE PAYS IN CRUMBS!',
+  'YO MAMA AIM SO BAD, SHE MISSED THE WHOLE POND!',
+  'YO MAMA SO OLD, SHE HONKED AT DINOSAURS!',
+  'YO MAMA SO CHEAP, SHE RE-GIFTS STALE BREAD!',
+  'YO MAMA SO LOST, SHE FLEW SOUTH FOR THE SUMMER!',
+  'YO MAMA SO LOUD, THE GEESE FILED A NOISE COMPLAINT!',
+  'YO MAMA SHOOTS LIKE YOU. AND THAT AIN\'T A COMPLIMENT!',
+  'WHATEVER, MAN. YO MAMA!',
+  'YO MAMA! THAT\'S IT. THAT\'S THE JOKE.',
+  'YO MAMA SO SLOW, SHE NEEDS A SECOND CHANCE AT HER FIRST CHANCE!',
+  'YO MAMA SO SHORT, SHE GOT BEAT UP BY A DUCKLING!',
+];
 import { loadout, shellSkin, FX_COLORS, TRASH_TALK } from './cosmetics.js';
 
 // Block Shop arenas re-skin the backdrop (looks only).
@@ -337,7 +354,16 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   function showTaunt(force) {
     if (!e.taunt && (force || e.tauntCd <= 0)) {
       e.tauntCd = 5;
-      e.taunt = { t: 0, dur: 2.1, line: loadout().voice === 'voice_trash' && Math.random() < 0.75 ? pick(TRASH_TALK) : pick(BARKS.taunt) };
+      // pops out from a different side every time, and sometimes it's a yo mama joke
+      const sides = TAUNT_SIDES.filter(s => s !== e.lastTauntSide);
+      const side = pick(sides); e.lastTauntSide = side;
+      const yoMama = Math.random() < (e.round >= cfg().hecklerFromLevel ? 0.5 : 0.35);
+      const line = yoMama ? pick(YO_MAMA)
+        : loadout().voice === 'voice_trash' && Math.random() < 0.75 ? pick(TRASH_TALK) : pick(BARKS.taunt);
+      // later levels: the yo mama heckler can be shot for big bonus points (hard: small target, he ducks)
+      const bounty = yoMama && e.round >= cfg().hecklerFromLevel && e.mode === 'play' && !isBossRound();
+      e.taunt = { t: 0, dur: yoMama ? (bounty ? 3.6 : 3.2) : 2.1, line, side, slot: Math.random(), bounty };
+      if (bounty) sfx.bark('taunt');
       sfx.laugh(); sfx.bark('taunt');
     }
   }
@@ -361,6 +387,25 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   }
 
   // ---------- firing ----------
+  // Shot the yo mama heckler: big bonus, scaled by the streak multiplier.
+  function hitHeckler(tz) {
+    tz.hit = true;
+    e.streak++; e.bestMult = Math.max(e.bestMult || 1, mult(e.streak));
+    const pts = Math.round(cfg().points.heckler * mult(e.streak));
+    e.score += pts; if (e.rs) e.rs.pts += pts;
+    const { x, y } = tz.head;
+    e.pops.push({ text: '+' + pts.toLocaleString(), x, y: y - 30 * e.S, t: 0, color: '#FFE14D', size: 34 });
+    e.pops.push({ text: 'MAMA DEFENDED!', x, y: y + 10 * e.S, t: 0, color: '#FF4FA3', size: 22 });
+    for (let i = 0; i < 22; i++) e.parts.push({ k: 'feather', x, y, vx: rand(-260, 260) * e.S, vy: rand(-300, 60) * e.S, t: 0, life: rand(0.8, 1.4), r: rand(0, 6) });
+    for (let i = 0; i < 10; i++) e.parts.push({ k: 'gold', x, y, vx: rand(-200, 200) * e.S, vy: rand(-260, -60) * e.S, t: 0, life: 0.9 });
+    e.rings.push({ x, y, t: 0 });
+    e.shake = 0.25; e.flash = 0.15;
+    sfx.honk(0, true); sfx.laugh();
+    buzz(60);
+    tz.line = pick(['AIGHT, AIGHT! LEAVE MY MAMA OUT OF IT!', 'OW! I TAKE IT BACK!', 'NOT IN FRONT OF MY CREW!', 'MY MAMA GONNA HEAR ABOUT THIS!']);
+    tz.t = Math.max(tz.t, tz.dur - 1.1); // he ducks out after one last word
+  }
+
   function fire(px, py, isTouch) {
     if (e.mode !== 'play') {
       // taps during the resume countdown still move the reticle so aiming never feels dead
@@ -412,6 +457,10 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       }
       hit++; damage(g);
     });
+    const tz = e.taunt;
+    if (tz && tz.bounty && !tz.hit && tz.head && tz.head.out && Math.hypot(tz.head.x - px, tz.head.y - py) <= tz.head.r) {
+      hit++; hitHeckler(tz);
+    }
     for (let i = e.carriers.length - 1; i >= 0; i--) {
       const c = e.carriers[i];
       if (Math.hypot(c.x - px, c.y - py) <= 50 * e.S) { e.carriers.splice(i, 1); grantBuff(c); hit++; }
@@ -735,19 +784,38 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     if (lw) { ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.stroke(); }
   }
 
+  // Speech bubble. cy is the bubble's bottom edge; long lines wrap to two lines and shrink to fit.
   function comic(text, cx, cy, ax, ay, scale = 1) {
     ctx.save();
-    ctx.font = `${Math.round(20 * e.S * scale)}px Bangers, Bungee, Impact, sans-serif`;
-    const w = ctx.measureText(text).width + 24 * e.S * scale, h = 34 * e.S * scale;
+    let size = 20 * e.S * scale;
+    ctx.font = `${Math.round(size)}px Bangers, Bungee, Impact, sans-serif`;
+    const maxW = e.W - 16;
+    let lines = [text];
+    if (ctx.measureText(text).width + 24 * e.S * scale > maxW) {
+      const words = text.split(' ');
+      let best = null;
+      for (let i = 1; i < words.length; i++) {
+        const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ');
+        const wMax = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
+        if (!best || wMax < best.w) best = { w: wMax, lines: [a, b] };
+      }
+      if (best) lines = best.lines;
+    }
+    let tw = Math.max(...lines.map(l => ctx.measureText(l).width));
+    if (tw + 24 * e.S * scale > maxW) { size *= (maxW - 24 * e.S * scale) / tw; ctx.font = `${Math.round(size)}px Bangers, Bungee, Impact, sans-serif`; tw = Math.max(...lines.map(l => ctx.measureText(l).width)); }
+    const lh = size * 1.12;
+    const w = tw + 24 * e.S * scale, h = lh * lines.length + 12 * e.S * scale;
     cx = Math.max(w / 2 + 6, Math.min(e.W - w / 2 - 6, cx));
-    cy = Math.max(e.L.hudTop + h + 6, cy);
+    cy = Math.max(e.L.hudTop + h + 6, Math.min(e.H - e.L.tray - 4, cy));
+    const below = ay < cy - h; // speaker is above the bubble: tail goes up
+    const edge = below ? cy - h + 2 : cy - 2;
     ctx.fillStyle = '#FFE14D'; ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.lineJoin = 'round';
     const tx = Math.max(cx - w / 2 + 14 * e.S, Math.min(cx + w / 2 - 14 * e.S, ax));
-    ctx.beginPath(); ctx.moveTo(tx - 9 * e.S, cy - 2); ctx.lineTo(ax, ay); ctx.lineTo(tx + 6 * e.S, cy - 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tx - 9 * e.S, edge); ctx.lineTo(ax, ay); ctx.lineTo(tx + 6 * e.S, edge); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.roundRect(cx - w / 2, cy - h, w, h, 10 * e.S); ctx.fill(); ctx.stroke();
-    ctx.fillRect(tx - 7 * e.S, cy - 5, 12 * e.S, 5);
+    ctx.fillRect(tx - 7 * e.S, below ? edge : edge - 3, 12 * e.S, 5);
     ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(text, cx, cy - h / 2 + 1);
+    lines.forEach((l, i) => ctx.fillText(l, cx, cy - h + 6 * e.S * scale + lh * (i + 0.5) + 1));
     ctx.restore();
   }
 
@@ -926,6 +994,24 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     });
     if (e.taunt) {
       const pos = drawTauntGoose(ctx, e.taunt, e.W, e.H, e.S, e.L, e.now);
+      const tz = e.taunt;
+      tz.head = { x: pos.hx, y: pos.hy, r: pos.hr * 0.7, out: pos.p > 0.85 && pos.dodge < 0.5 };
+      if (tz.bounty && !tz.hit) {
+        // pulsing red target on his head + price tag, so players know he's worth shooting
+        const pulse = 0.5 + 0.5 * Math.sin(e.now * 12);
+        ctx.save();
+        ctx.fillStyle = `rgba(255,40,40,${0.10 + pulse * 0.12})`;
+        ctx.beginPath(); ctx.arc(pos.hx, pos.hy, pos.hr * 1.05, 0, 7); ctx.fill();
+        ctx.strokeStyle = `rgba(255,59,59,${0.7 + pulse * 0.3})`; ctx.lineWidth = 5 * e.S;
+        ctx.setLineDash([8 * e.S, 6 * e.S]); ctx.lineDashOffset = -e.now * 40;
+        ctx.beginPath(); ctx.arc(pos.hx, pos.hy, pos.hr * (1.05 + pulse * 0.15), 0, 7); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => { ctx.moveTo(pos.hx + dx * pos.hr * 0.6, pos.hy + dy * pos.hr * 0.6); ctx.lineTo(pos.hx + dx * pos.hr * 1.4, pos.hy + dy * pos.hr * 1.4); });
+        ctx.stroke();
+        ctx.restore();
+        if (pos.p > 0.6) txt('HIT HIM! +' + Math.round(cfg().points.heckler * mult(e.streak + 1)).toLocaleString(), pos.tagX, pos.tagY, 17 + pulse * 2, '#FF5A5A', -0.06, 1);
+      }
       if (pos.p > 0.6) comic(e.taunt.line, pos.x, pos.y, pos.ax, pos.ay, 1.15);
     }
     e.trails.forEach(t => {
