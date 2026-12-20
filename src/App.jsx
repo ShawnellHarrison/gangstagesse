@@ -361,7 +361,7 @@ export default function App() {
         aria-label="Game field: tap to fire"
       />
       {playing && <TopBar hud={hud} save={save} onPause={e => { e.stopPropagation(); e.preventDefault(); eng().pause(); }} />}
-      {playing && <BottomTray hud={hud} />}
+      {playing && <BottomTray hud={hud} onWeapon={() => eng() && eng().cycleWeapon()} />}
       {show.title && !overlay && (
         <TitleScreen
           save={save}

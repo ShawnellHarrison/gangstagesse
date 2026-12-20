@@ -90,6 +90,7 @@ export const sfx = {
     if (big) tone(55, 0.45, 'sine', 0.6, 40, when);
   },
   armor() { tone(1900, 0.08, 'triangle', 0.28); tone(2700, 0.25, 'triangle', 0.16, 2400, 0.02); noise(0.08, 0.25, 5000, 0, null, 'highpass'); },
+  tommy() { noise(0.035, 0.32, 2600); tone(110, 0.05, 'square', 0.12, 70); },
   clink() { tone(2200, 0.06, 'triangle', 0.2); },
   laugh() { for (let i = 0; i < 4; i++) tone(440 - i * 15, 0.1, 'sawtooth', 0.16, 360 - i * 15, i * 0.13, null, ['bandpass', 1100]); tone(55, 0.6, 'sine', 0.55, 38); },
   bark(kind) {

@@ -6,6 +6,7 @@ import { TYPES, BOSSES, STAGES, BARKS, POWERUPS, STAGE_LIST, stageOf, pickType, 
 import { XH_STYLES, createCrosshair, triggerCrosshairShot, updateCrosshair, drawCrosshair } from './crosshair.js';
 import { cfg } from './settings.js';
 import { crewOf } from './crews.js';
+import { WEAPONS, WEAPON_ORDER, levelKind, BEST_FOR, unlockedWeapons, drawKnife } from './weapons.js';
 
 const TAUNT_SIDES = ['bottomRight', 'bottomLeft', 'left', 'right', 'top'];
 // Yo mama jokes from the heckler goose (PG, all about geese, bread and bad aim)
@@ -53,6 +54,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0, autoNextT: 0,
     frenzy: false, revived: false, overKind: null, rain: [],
     shoutQ: [], shout: null,
+    weapon: 'shotgun', ammo: {}, trigger: false, tommyT: 0, sprayT: 0, knives: [], knifeCd: 0, levelKind: null, reloadMax: 0,
   };
 
   const xhStyle = () => loadout().crosshair || XH_STYLES[rankIdx(getSave().life)];
@@ -112,6 +114,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     // idx is the goose's slot in the 10-goose tracker; without it the round can never finish
     const g = makeGoose(type, e.W, e.H, e.L, e.round, { ...opts, idx, spdMult: (opts.spdMult || 1) * stageOf(e.round).spd * chaos });
     if (opts.squad) { g.squad = opts.squad; g.sqLead = !!opts.sqLead; }
+    if (opts.conga) { g.conga = true; g.nextMove = 99; }
     e.geese.push(g);
     return g;
   }
@@ -126,6 +129,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   function spawnGroup() {
     const left = e.queue.length;
+    if (e.levelKind === 'swarm' || e.levelKind === 'conga') return spawnSpecial(left);
     let n = e.round === 1
       ? (Math.random() < 0.5 ? 1 : 2)
       : (Math.random() < 0.25 ? 1 : Math.random() < 0.65 ? 2 : 3);
@@ -169,6 +173,23 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         t: 0, dx: (fromL ? 1 : -1) * Math.min(e.W, e.H) * 0.3 * 0.55,
       });
     }
+  }
+
+  // SWARM: a loose cloud of slower geese. CONGA LINE: geese flying single file on the same path.
+  function spawnSpecial(left) {
+    if (left <= 0) { e.groupWait = 0.25; return; }
+    const active = e.geese.filter(g => !g.ambient && g.state !== 'fall' && g.state !== 'gone').length + e.pend.length;
+    const swarm = e.levelKind === 'swarm';
+    const n = Math.min(left, swarm ? 5 : 4, (swarm ? 7 : 5) - active);
+    if (n <= 0) { e.groupWait = 0.3; return; }
+    const x = e.W * rand(0.2, 0.8), lean = (x < e.W / 2 ? 1 : -1) * rand(0.35, 0.55);
+    for (let i = 0; i < n; i++) {
+      const k = { type: e.queue.shift(), idx: 10 - left + i };
+      e.pend.push(swarm
+        ? { ...k, at: i * 0.18, opts: { x: e.W * rand(0.12, 0.88), spdMult: 0.72, bark: i === 0 } }
+        : { ...k, at: i * 0.42, opts: { x, lean, side: lean > 0 ? 1 : -1, spdMult: 0.85, conga: true, bark: i === 0 } });
+    }
+    e.groupEsc = 0;
   }
 
   function squadKill(g) {
@@ -370,7 +391,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   function startReload() {
     if (e.reloadT > 0) return;
-    e.reloadT = 0.8;
+    e.reloadT = e.reloadMax = W().reload;
     if (e.missRun >= 3) { showTaunt(); e.missRun = 0; } else sfx.laugh();
   }
 
@@ -382,7 +403,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     const k = pick(Object.keys(POWERUPS));
     e.buff = { kind: k, t: POWERUPS[k].dur, dur: POWERUPS[k].dur };
     sfx.pickup(); e.reloadT = 0;
-    if (k === 'fever') e.shells = 3;
+    if (k === 'fever') e.shells = W().max;
     e.pops.push({ text: POWERUPS[k].label + '!', x: c.x, y: c.y + 30 * e.S, t: 0, color: '#FFE08A', size: 20 });
   }
 
@@ -406,33 +427,28 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     tz.t = Math.max(tz.t, tz.dur - 1.1); // he ducks out after one last word
   }
 
-  function fire(px, py, isTouch) {
-    if (e.mode !== 'play') {
-      // taps during the resume countdown still move the reticle so aiming never feels dead
-      if (e.mode === 'countdown') {
-        e.xh.x = px; e.xh.y = py + (isTouch ? e.xh.fingerOffsetY : 0); e.xh.visible = true;
-      }
-      return;
-    }
-    audioOn();
-    e.xh.style = xhStyle();
-    const rawY = py;
-    if (isTouch) py += e.xh.fingerOffsetY;
-    const fever = (e.buff && e.buff.kind === 'fever') || e.frenzy;
-    if (e.reloadT > 0 || (e.shells <= 0 && !fever)) {
-      sfx.dry();
-      e.pops.push({ text: e.reloadT > 0 ? 'RELOADING…' : 'OUT OF SHELLS', x: px, y: py - 30 * e.S, t: 0, color: '#F4F1E8', size: 16 });
-      triggerCrosshairShot(e.xh, px, rawY, !!isTouch, 'miss');
-      return;
-    }
-    if (!fever) e.shells--;
-    sfx.blast(); e.flash = 0.1; e.shake = 0.12;
-    const save = getSave();
-    const style = mult(e.streak) >= 8 ? 'fire' : ['basic', 'snap', 'chain', 'chain', 'chain'][rankIdx(save.life)];
-    e.bursts.push({ x: px, y: py, t: 0, style });
-    if (mult(e.streak) >= 8 || shellSkin()) e.trails.push({ x: px, y: py, t: 0 });
-    const scatter = e.buff && e.buff.kind === 'scatter';
-    const R = 44 * e.S * (scatter ? 2.6 : 1);
+  // ---------- weapons ----------
+  const W = () => WEAPONS[e.weapon] || WEAPONS.shotgun;
+  const isFever = () => (e.buff && e.buff.kind === 'fever') || e.frenzy;
+  function setWeapon(id) {
+    if (!WEAPONS[id] || id === e.weapon || !unlockedWeapons(getSave().best).includes(id)) return false;
+    e.ammo[e.weapon] = e.reloadT > 0 ? 0 : e.shells;   // each weapon keeps its own ammo
+    e.weapon = id; e.trigger = false; e.sprayT = 0;
+    e.shells = e.ammo[id] == null ? WEAPONS[id].max : e.ammo[id];
+    e.reloadT = 0; e.reloadMax = 0;
+    if (e.shells <= 0) startReload();
+    sfx.reload();
+    if (e.mode === 'play') e.pops.push({ text: WEAPONS[id].name, x: e.W / 2, y: e.H - e.L.tray - 40 * e.S, t: 0, color: '#FFC83D', size: 20 });
+    return true;
+  }
+  function refillAll() {
+    e.ammo = {}; WEAPON_ORDER.forEach(w => { e.ammo[w] = WEAPONS[w].max; });
+    e.shells = W().max; e.reloadT = 0; e.reloadMax = 0; e.trigger = false; e.sprayT = 0; e.knives = [];
+  }
+
+  // Everything a shot can hit at one point: geese (nearest, or all in range with Scatter), the yo
+  // mama heckler, power-up carriers, the Bruiser and boss weak spots.
+  function strike(px, py, R, multi) {
     const near = [];
     e.geese.forEach(g => {
       if ((g.state === 'rise' || g.state === 'fly' || g.state === 'escape' || g.state === 'divert') && !g.ambient) {
@@ -441,7 +457,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       }
     });
     near.sort((a, b) => a[0] - b[0]);
-    if (!scatter) near.length = Math.min(near.length, 1);
+    if (!multi) near.length = Math.min(near.length, 1);
     let hit = 0, neutral = false, whiff = null;
     near.forEach(([, g]) => {
       if (g.iframe > 0) { whiff = whiff || { g, text: 'WHIFFED!' }; return; }
@@ -457,15 +473,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       }
       hit++; damage(g);
     });
-    const tz = e.taunt;
-    if (tz && tz.bounty && !tz.hit && tz.head && tz.head.out && Math.hypot(tz.head.x - px, tz.head.y - py) <= tz.head.r) {
-      hit++; hitHeckler(tz);
-    }
-    for (let i = e.carriers.length - 1; i >= 0; i--) {
-      const c = e.carriers[i];
-      if (Math.hypot(c.x - px, c.y - py) <= 50 * e.S) { e.carriers.splice(i, 1); grantBuff(c); hit++; }
-    }
-    if (e.bruiser && Math.hypot(e.bruiser.x - px, e.bruiser.y - py) <= 66 * e.S) { hitBruiser(px, py); hit++; }
+    hit += strikeExtras(px, py);
     if (e.boss && !e.boss.dead && !e.boss.leaving) {
       const k = e.S * 1.8, st = STAGES[e.boss.stage];
       const wx = e.boss.x + e.boss.dir * st[2] * k, wy = e.boss.y + st[3] * k;
@@ -475,38 +483,174 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         e.pops.push({ text: 'HIT THE ' + st[1] + '!', x: px, y: py - 20 * e.S, t: 0, color: '#F4F1E8', size: 16 });
       }
     }
+    return { hit, neutral, whiff };
+  }
+  function strikeExtras(px, py, skip) {
+    let hit = 0;
+    const tz = e.taunt;
+    if (tz && tz.bounty && !tz.hit && tz.head && tz.head.out && Math.hypot(tz.head.x - px, tz.head.y - py) <= tz.head.r) { hit++; hitHeckler(tz); }
+    for (let i = e.carriers.length - 1; i >= 0; i--) {
+      const c = e.carriers[i];
+      if (Math.hypot(c.x - px, c.y - py) <= 50 * e.S) { e.carriers.splice(i, 1); grantBuff(c); hit++; }
+    }
+    if (!skip && e.bruiser && Math.hypot(e.bruiser.x - px, e.bruiser.y - py) <= 66 * e.S) { hitBruiser(px, py); hit++; }
+    return hit;
+  }
+
+  // A real miss: points, Respect and streak. Returns true if it ended the run.
+  function missAt(px, py, whiff) {
+    const bm = e.bombs.find(d => Math.hypot(d.x - px, d.y - py) <= 34 * e.S);
+    if (bm) {
+      e.bombs.splice(e.bombs.indexOf(bm), 1); smokePuff(bm.x, bm.y); noise_burst();
+      e.pops.push({ text: 'DECOY!', x: px, y: py - 20 * e.S, t: 0, color: '#FF6FB5', size: 22 });
+    } else if (whiff) {
+      e.pops.push({ text: whiff.text, x: px, y: py - 20 * e.S, t: 0, color: '#7FD3E8', size: 20 });
+      sfx.woosh(); bark(whiff.g, 'juke', true);
+    } else {
+      e.pops.push({ text: 'MISS', x: px, y: py - 20 * e.S, t: 0, color: '#F4F1E8', size: 20 });
+    }
+    // high-stakes whiff: -250 points and Respect damage
+    const pen = cfg().whiffPenalty;
+    e.score = Math.max(0, e.score - pen); e.rs.pts = Math.max(0, e.rs.pts - pen); e.whiffs++;
+    if (pen > 0) e.pops.push({ text: '-' + fmt(pen) + ' WHIFF', x: px, y: py + 8 * e.S, t: 0, color: '#FF4D4D', size: 18 });
+    sfx.whiff(); buzz([30, 40, 30]);
+    e.streak = 0; e.missRun++;
+    if (!isBossRound() && !e.frenzy) {
+      e.respect = Math.max(0, e.respect - cfg().respectWhiff);
+      if (e.respect <= 0) { gameOver('The block flipped on you. Respect hit zero.'); return true; }
+    }
+    flipAt(px, py);
+    if (e.missRun >= 3) showTaunt();
+    return false;
+  }
+
+  function outOfAmmo(px, py, rawY, isTouch) {
+    if (e.reloadT > 0 || (e.shells <= 0 && !isFever())) {
+      sfx.dry();
+      e.pops.push({ text: e.reloadT > 0 ? 'RELOADING…' : 'EMPTY', x: px, y: py - 30 * e.S, t: 0, color: '#F4F1E8', size: 16 });
+      triggerCrosshairShot(e.xh, px, rawY, !!isTouch, 'miss');
+      return true;
+    }
+    return false;
+  }
+
+  function fire(px, py, isTouch) {
+    if (e.mode !== 'play') {
+      // taps during the resume countdown still move the reticle so aiming never feels dead
+      if (e.mode === 'countdown') {
+        e.xh.x = px; e.xh.y = py + (isTouch ? e.xh.fingerOffsetY : 0); e.xh.visible = true;
+      }
+      return;
+    }
+    audioOn();
+    e.xh.style = xhStyle();
+    const rawY = py;
+    if (isTouch) py += e.xh.fingerOffsetY;
+    if (e.weapon === 'tommy') { e.trigger = true; e.tommyT = WEAPONS.tommy.rate; tommyShot(px, py, rawY, isTouch); return; }
+    if (e.weapon === 'knife') { throwKnife(px, py, rawY, isTouch); return; }
+    if (outOfAmmo(px, py, rawY, isTouch)) return;
+    const fever = isFever();
+    if (!fever) e.shells--;
+    sfx.blast(); e.flash = 0.1; e.shake = 0.12;
+    const save = getSave();
+    const style = mult(e.streak) >= 8 ? 'fire' : ['basic', 'snap', 'chain', 'chain', 'chain'][rankIdx(save.life)];
+    e.bursts.push({ x: px, y: py, t: 0, style });
+    if (mult(e.streak) >= 8 || shellSkin()) e.trails.push({ x: px, y: py, t: 0 });
+    const scatter = e.buff && e.buff.kind === 'scatter';
+    const { hit, neutral, whiff } = strike(px, py, 44 * e.S * (scatter ? 2.6 : 1), scatter);
     if (hit) {
       buzz(18);
       e.streak += hit; e.missRun = 0;
-      if (!fever) e.shells = Math.min(3, e.shells + 1);
+      if (!fever) e.shells = Math.min(W().max, e.shells + 1);
       e.bestMult = Math.max(e.bestMult, mult(e.streak));
     } else if (!neutral) {
-      const bm = e.bombs.find(d => Math.hypot(d.x - px, d.y - py) <= 34 * e.S);
-      if (bm) {
-        e.bombs.splice(e.bombs.indexOf(bm), 1); smokePuff(bm.x, bm.y); noise_burst();
-        e.pops.push({ text: 'DECOY!', x: px, y: py - 20 * e.S, t: 0, color: '#FF6FB5', size: 22 });
-      } else if (whiff) {
-        e.pops.push({ text: whiff.text, x: px, y: py - 20 * e.S, t: 0, color: '#7FD3E8', size: 20 });
-        sfx.woosh(); bark(whiff.g, 'juke', true);
-      } else {
-        e.pops.push({ text: 'MISS', x: px, y: py - 20 * e.S, t: 0, color: '#F4F1E8', size: 20 });
-      }
-      // high-stakes whiff: -250 points and Respect damage
-      const pen = cfg().whiffPenalty;
-      e.score = Math.max(0, e.score - pen); e.rs.pts = Math.max(0, e.rs.pts - pen); e.whiffs++;
-      if (pen > 0) e.pops.push({ text: '-' + fmt(pen) + ' WHIFF', x: px, y: py + 8 * e.S, t: 0, color: '#FF4D4D', size: 18 });
-      sfx.whiff(); buzz([30, 40, 30]);
-      e.streak = 0; e.missRun++;
-      if (!isBossRound() && !e.frenzy) {
-        e.respect = Math.max(0, e.respect - cfg().respectWhiff);
-        if (e.respect <= 0) { gameOver('The block flipped on you. Respect hit zero.'); return; }
-      }
-      flipAt(px, py);
-      if (e.missRun >= 3) showTaunt();
+      if (missAt(px, py, whiff)) return;
     }
     if (!fever && e.shells <= 0) startReload();
     else if (e.respect <= RESPECT_START * 0.3 && e.respect > 0 && Math.random() < 0.5) showTaunt();
     triggerCrosshairShot(e.xh, px, rawY, !!isTouch, hit ? 'hit' : (neutral || whiff) ? 'parry' : 'miss');
+  }
+
+  // Tommy Gun: one small, quick shot. Hits score normally but don't build the multiplier;
+  // misses cost nothing. Held trigger keeps firing from update().
+  function tommyShot(px, py, rawY, isTouch) {
+    if (outOfAmmo(px, py, rawY, isTouch)) { e.trigger = false; return; }
+    if (!isFever()) e.shells--;
+    sfx.tommy(); e.flash = 0.04; e.shake = 0.05;
+    const jx = px + rand(-8, 8) * e.S, jy = py + rand(-8, 8) * e.S; // a little spray
+    e.bursts.push({ x: jx, y: jy, t: 0.15, style: 'basic' });
+    e.trails.push({ x: jx, y: jy, t: 0.12 });
+    const keep = e.streak;
+    const { hit } = strike(jx, jy, WEAPONS.tommy.radius * e.S, false);
+    e.streak = keep;
+    if (hit) { buzz(8); e.missRun = 0; }
+    if (!isFever() && e.shells <= 0) { e.trigger = false; startReload(); }
+    triggerCrosshairShot(e.xh, px, rawY, !!isTouch, hit ? 'hit' : 'miss');
+  }
+
+  // Butter Knife: thrown from the bottom of the screen through the tap point and beyond.
+  function throwKnife(px, py, rawY, isTouch) {
+    if ((e.knifeCd || 0) > 0) return;
+    if (outOfAmmo(px, py, rawY, isTouch)) return;
+    if (!isFever()) e.shells--;
+    e.knifeCd = WEAPONS.knife.cooldown;
+    const ox = e.W / 2, oy = e.H - e.L.tray;
+    const ang = Math.atan2(py - oy, px - ox);
+    const sp = WEAPONS.knife.speed * e.S;
+    const kn = { x: ox, y: oy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, spin: 0, hits: new Set(), n: 0, tx: px, ty: py, extras: false };
+    e.knives.push(kn);
+    sfx.woosh();
+    // a goose that sees it coming dodges once (not the conga line: that's the knife's whole point)
+    e.geese.forEach(g => {
+      if (g.state !== 'fly' || g.conga || g.dodged || g.ambient) return;
+      const rx = g.x - ox, ry = g.y - oy;
+      const along = rx * Math.cos(ang) + ry * Math.sin(ang);
+      const off = Math.abs(-rx * Math.sin(ang) + ry * Math.cos(ang));
+      if (along > 0 && off < 40 * e.S && along / sp > 0.12 && Math.random() < 0.6) {
+        g.dodged = true; rot(g, (Math.random() < 0.5 ? 1 : -1) * Math.PI / 2); g.boost = 0.35; g.juke = 0.35; g.flipT = 0.9;
+        e.pops.push({ text: 'DODGE!', x: g.x, y: g.y - 30 * e.S, t: 0, color: '#7FD3E8', size: 16 });
+      }
+    });
+    triggerCrosshairShot(e.xh, px, rawY, !!isTouch, 'hit');
+  }
+  function updateKnives(dt) {
+    if ((e.knifeCd || 0) > 0) e.knifeCd -= dt;
+    for (let i = e.knives.length - 1; i >= 0; i--) {
+      const kn = e.knives[i];
+      // move in small steps so a fast knife can't skip over a goose
+      const steps = 3;
+      for (let s = 0; s < steps; s++) {
+        kn.x += kn.vx * dt / steps; kn.y += kn.vy * dt / steps;
+        e.geese.forEach(g => {
+          if (kn.hits.has(g) || g.ambient || !(g.state === 'rise' || g.state === 'fly' || g.state === 'escape' || g.state === 'divert')) return;
+          if (Math.hypot(g.x - kn.x, g.y - kn.y) > WEAPONS.knife.radius * e.S) return;
+          if (g.iframe > 0) return;
+          kn.hits.add(g); kn.n++;
+          damage(g); // the knife cuts through shades and keeps going
+          e.streak++; e.missRun = 0; e.bestMult = Math.max(e.bestMult, mult(e.streak));
+          if (!isFever()) e.shells = Math.min(WEAPONS.knife.max, e.shells + 1);
+          if (kn.n >= 2) {
+            const bonus = 500 * (kn.n - 1);
+            e.score += bonus; e.rs.pts += bonus;
+            e.pops.push({ text: 'KEBAB x' + kn.n + ' +' + fmt(bonus), x: g.x, y: g.y - 50 * e.S, t: 0, color: '#FFE14D', size: 22 });
+          }
+        });
+        if (!kn.extras) { const h = strikeExtras(kn.x, kn.y, true); if (h) { kn.extras = true; kn.n += h; } }
+        if (e.boss && !e.boss.dead && !e.boss.leaving && !kn.boss) {
+          const k = e.S * 1.8, st = STAGES[e.boss.stage];
+          const wx = e.boss.x + e.boss.dir * st[2] * k, wy = e.boss.y + st[3] * k;
+          if (Math.hypot(wx - kn.x, wy - kn.y) <= st[4] * k * 1.25) { kn.boss = true; kn.n++; hitBoss(wx, wy); }
+        }
+        if (e.bruiser && !kn.bruiser && Math.hypot(e.bruiser.x - kn.x, e.bruiser.y - kn.y) <= 66 * e.S) { kn.bruiser = true; kn.n++; hitBruiser(kn.x, kn.y); }
+      }
+      kn.spin += dt * 18;
+      if (kn.x < -60 || kn.x > e.W + 60 || kn.y < -60) {
+        e.knives.splice(i, 1);
+        if (!kn.n && e.mode === 'play') missAt(kn.tx, kn.ty, null);
+        if (e.mode === 'play' && !isFever() && e.shells <= 0 && !e.knives.length) startReload();
+      }
+    }
+    if (e.weapon === 'knife' && !isFever() && e.shells <= 0 && !e.knives.length && e.reloadT <= 0) startReload();
   }
 
   function noise_burst() { sfx.boom(); }
@@ -540,6 +684,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   }
 
   function evade(g) {
+    if (g.conga) { g.nextMove = g.t + 99; return; } // conga lines hold formation
     const t = g.type;
     if (t === 'speedster') {
       g.roll = 0.5; g.juke = 0.5; g.flipT = 0.9; sfx.woosh();
@@ -656,7 +801,18 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         e.ambientT = rand(1.5, 3);
       }
     }
-    if (e.reloadT > 0) { e.reloadT -= dt; if (e.reloadT <= 0) { e.reloadT = 0; e.shells = 3; sfx.reload(); } }
+    if (e.reloadT > 0) { e.reloadT -= dt; if (e.reloadT <= 0) { e.reloadT = 0; e.shells = W().max; sfx.reload(); } }
+    // Tommy Gun: keep firing while the trigger is held; geese scatter if you hold it too long
+    if (e.weapon === 'tommy' && e.trigger) {
+      e.sprayT += dt; e.tommyT -= dt;
+      if (e.tommyT <= 0) { e.tommyT += WEAPONS.tommy.rate; tommyShot(e.xh.x, e.xh.y, e.xh.y, false); }
+      if (e.sprayT > 1) e.geese.forEach(g => {
+        if (g.state === 'fly' && !g.ambient && Math.hypot(g.x - e.xh.x, g.y - e.xh.y) < 170 * e.S && Math.random() < dt * 4) {
+          rot(g, (Math.random() < 0.5 ? 1 : -1) * rand(0.7, 1.3)); g.juke = 0.3; g.flipT = 0.6;
+        }
+      });
+    } else e.sprayT = 0;
+    updateKnives(dt);
     e.tauntCd = Math.max(0, e.tauntCd - dt);
     if (e.mode === 'play') {
       if (e.bossT > 0) { e.bossT -= dt; if (e.bossT <= 0 && isBossRound() && !e.boss) spawnBoss(); }
@@ -1014,6 +1170,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       }
       if (pos.p > 0.6) comic(e.taunt.line, pos.x, pos.y, pos.ax, pos.ay, 1.15);
     }
+    e.knives.forEach(kn => drawKnife(ctx, kn.x, kn.y, kn.spin, e.S * 1.2));
     e.trails.forEach(t => {
       const a = 1 - t.t / 0.3;
       const tc = shellSkin() ? shellSkin().trail : ['rgba(255,140,40,', 'rgba(255,224,138,'];
@@ -1062,7 +1219,9 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     const snap = {
       mode: e.mode, score: Math.max(0, e.score), mult: mult(e.streak), round: e.round,
       respect: Math.round(e.respect), shells: e.shells,
-      reloading: e.reloadT > 0 ? 1 - e.reloadT / 0.8 : 0,
+      reloading: e.reloadT > 0 ? 1 - e.reloadT / (e.reloadMax || 0.8) : 0,
+      weapon: e.weapon, ammoMax: W().max, weapons: unlockedWeapons(getSave().best),
+      suggest: e.levelKind && BEST_FOR[e.levelKind] !== e.weapon && unlockedWeapons(getSave().best).includes(BEST_FOR[e.levelKind]) ? BEST_FOR[e.levelKind] : null,
       fever: !!(e.buff && e.buff.kind === 'fever'),
       buff: e.buff ? { kind: e.buff.kind, t: Math.ceil(e.buff.t) } : null,
       track: e.track, needed: needed(),
@@ -1079,6 +1238,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   // ---------- public API ----------
   const publicApi = {
     startGame(opts = {}) {
+      if (!unlockedWeapons(getSave().best).includes(e.weapon)) e.weapon = 'shotgun';
       e.frenzy = !!opts.frenzy && loadout().frenzy;
       e.revived = false; e.overKind = null; e.overWhy = null; e.runId = (e.runId || 0) + 1;
       e.score = 0; e.round = 0; e.streak = 0; e.bestMult = 1; e.respect = RESPECT_START; e.whiffs = 0; e.stageName = ''; e.transitioning = false;
@@ -1096,27 +1256,38 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       e.squads = {};
       e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
       e.taunt = null; e.boss = null; e.buff = null; e.transitioning = false;
-      e.shells = 3; e.reloadT = 0; e.missRun = 0; e.roundEndT = 0; e.bestMult = mult(e.streak);
+      refillAll(); e.missRun = 0; e.roundEndT = 0; e.bestMult = mult(e.streak);
+      if (!e.frenzy) { const sv = getSave(); if (e.round > (sv.best || 0)) { sv.best = e.round; storeSave(sv); } }
+      e.levelKind = levelKind(e.round);
+      // first swarm / conga level hands you the weapon built for it
+      const intro = (e.round === WEAPONS.tommy.unlock && e.levelKind === 'swarm') || (e.round === WEAPONS.knife.unlock && e.levelKind === 'conga');
+      if (intro) setWeapon(BEST_FOR[e.levelKind]);
       e.track = new Array(10).fill('r');
       const bb = bOf(e.round);
       if (isBossRound()) {
         e.queue = []; e.groupWait = 99; e.rushRound = false; e.bossT = 1.3; e.bruiserT = 0;
       } else {
         e.queue = [];
-        for (let i = 0; i < 10; i++) e.queue.push(pickType(e.round));
+        for (let i = 0; i < 10; i++) {
+          const t = pickType(e.round);
+          // conga lines fly in formation, so no rolling speedsters or dashing enforcers in them
+          e.queue.push(e.levelKind === 'conga' && (t === 'speedster' || t === 'enforcer') ? 'hustler' : t);
+        }
         const st = stageOf(e.round);
         const stageStart = e.round === st.from;
-        e.rushRound = !isBossRound() && e.round % 3 !== 0 && e.round >= st.from + 2 && Math.random() < 0.25;
+        e.rushRound = !e.levelKind && !isBossRound() && e.round % 3 !== 0 && e.round >= st.from + 2 && Math.random() < 0.25;
         // spawn pressure: intervals shrink 15% per level, floor 0.25s
         e.groupWait = e.rushRound ? 0.6 : Math.max(0.5, 1.4 * Math.pow(0.94, e.round - 1));
         e.bossT = 0;
-        e.bruiserT = e.round % 3 === 0 ? 1.6 : 0;
+        e.bruiserT = e.round % 3 === 0 && !e.levelKind ? 1.6 : 0; // swarm/conga levels skip the Bruiser
       }
       e.stageName = stageOf(e.round).name;
       e.crew = crewOf(e.round);
       e.banner = {
-        text: isBossRound() ? 'BOSS WAVE' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
+        text: isBossRound() ? 'BOSS WAVE' : e.levelKind === 'swarm' ? (e.round === WEAPONS.tommy.unlock ? 'TOMMY TIME!' : 'SWARM!') : e.levelKind === 'conga' ? 'CONGA LINE!' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
         sub: isBossRound() ? bb.name
+          : e.levelKind === 'swarm' ? (e.round === WEAPONS.tommy.unlock ? 'TOMMY GUN UNLOCKED · HOLD TO SPRAY' : 'BEST PICK: TOMMY GUN · HOLD TO SPRAY')
+          : e.levelKind === 'conga' ? (e.round === WEAPONS.knife.unlock ? 'BUTTER KNIFE UNLOCKED · ONE THROW, WHOLE LINE' : 'BEST PICK: BUTTER KNIFE · LINE THEM UP')
           : e.rushRound ? 'THEY SMELL CRUMBS — MOVE FAST'
           : e.round % 3 === 0 ? 'BRUISER INBOUND · +' + fmt(cfg().points.bruiser)
           : e.round === stageOf(e.round).from ? stageOf(e.round).name + ' · ' + stageOf(e.round).tag
@@ -1145,6 +1316,12 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       mode('title');
     },
     fire,
+    setWeapon,
+    cycleWeapon() {
+      const list = unlockedWeapons(getSave().best);
+      if (list.length < 2) return false;
+      return setWeapon(list[(list.indexOf(e.weapon) + 1) % list.length]);
+    },
     // Shoutout Goose (queued; one in the sky at a time, at most 6 waiting)
     shoutout(name) { if (name && e.shoutQ.length < 6) e.shoutQ.push(String(name).slice(0, 24)); },
     // Second Chance: once per run, after Respect hits zero or a failed level.
@@ -1161,7 +1338,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         e.banner = { text: 'SECOND CHANCE', sub: 'LEVEL ' + e.round + ' · RUN IT BACK', t: 0, short: true };
       } else {
         if (e.rs) e.rs.counted = false; // points from here on still count once
-        e.shells = 3; e.reloadT = 0; e.missRun = 0; e.taunt = null;
+        e.shells = W().max; e.reloadT = 0; e.missRun = 0; e.taunt = null; e.trigger = false;
         e.banner = { text: 'SECOND CHANCE', sub: 'FULL RELOAD · +25 RESPECT', t: 0, short: true };
       }
       e.last = performance.now();
@@ -1256,12 +1433,19 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.xh.x = ev.clientX; e.xh.y = ev.clientY + lift; e.xh.visible = true; e.xh.style = xhStyle();
   });
   canvas.addEventListener('pointerleave', () => { e.aim = null; });
+  const release = () => { e.trigger = false; };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  window.addEventListener('blur', release);
+  window.addEventListener('keyup', ev => { if (ev.key === ' ') release(); });
   window.addEventListener('resize', resize);
   document.addEventListener('visibilitychange', () => { if (document.hidden && (e.mode === 'play' || e.mode === 'countdown')) mode('pause'); });
   window.addEventListener('keydown', ev => {
     if ((ev.key === 'Escape' || ev.key === 'p') && e.mode === 'play') mode('pause');
     else if (ev.key === 'Escape' && e.mode === 'pause') publicApi.resume();
-    else if (ev.key === ' ' && e.mode === 'play' && e.aim) { ev.preventDefault(); fire(e.aim.x, e.aim.y, false); }
+    else if (ev.key === ' ' && e.mode === 'play' && e.aim) { ev.preventDefault(); if (!ev.repeat) fire(e.aim.x, e.aim.y, false); }
+    else if (['1', '2', '3'].includes(ev.key)) setWeapon(WEAPON_ORDER[+ev.key - 1]);
+    else if (ev.key === 'q' || ev.key === 'Q') publicApi.cycleWeapon();
   });
 
   resize();

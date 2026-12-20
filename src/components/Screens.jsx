@@ -34,18 +34,72 @@ export function TopBar({ hud, save, onPause, onMusic }) {
   );
 }
 
-export function BottomTray({ hud }) {
-  const low = hud.respect <= 30;
+const WEAPON_LABEL = { shotgun: 'SHELLS', tommy: 'TOMMY', knife: 'KNIVES' };
+
+function WeaponIcon({ w }) {
+  if (w === 'tommy') return (
+    <svg width="34" height="22" viewBox="0 0 34 22" aria-hidden="true">
+      <rect x="2" y="6" width="22" height="6" rx="2" fill="#7A5230" stroke="#1A1633" strokeWidth="1.5" />
+      <rect x="22" y="7" width="11" height="3" fill="#2B2B3A" stroke="#1A1633" strokeWidth="1" />
+      <circle cx="12" cy="15" r="5" fill="#2B2B3A" stroke="#1A1633" strokeWidth="1.5" />
+      <rect x="6" y="11" width="3" height="8" rx="1" fill="#7A5230" stroke="#1A1633" strokeWidth="1" />
+    </svg>
+  );
+  if (w === 'knife') return (
+    <svg width="34" height="22" viewBox="0 0 34 22" aria-hidden="true">
+      <path d="M14 9 L28 8 Q33 11 28 14 L14 13 Z" fill="#E5E9F0" stroke="#1A1633" strokeWidth="1.5" />
+      <rect x="2" y="8.5" width="12" height="5" rx="2" fill="#C8A165" stroke="#1A1633" strokeWidth="1.5" />
+    </svg>
+  );
+  return (
+    <svg width="34" height="22" viewBox="0 0 34 22" aria-hidden="true">
+      <rect x="2" y="8" width="30" height="5" rx="2" fill="#2B2B3A" stroke="#1A1633" strokeWidth="1.5" />
+      <path d="M2 10 L-2 18 L6 18 L9 12 Z" transform="translate(4 0)" fill="#7A5230" stroke="#1A1633" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+// Weapon slot: shows the weapon and its ammo; tap to switch (when more than one is unlocked).
+function WeaponSlot({ hud, onWeapon }) {
+  const w = hud.weapon || 'shotgun';
+  const max = hud.ammoMax || 3;
   const reloading = hud.reloading > 0;
-  const filled = i => hud.fever || (reloading ? i < Math.floor(hud.reloading * 3 + 0.0001) : i < hud.shells);
+  const many = (hud.weapons || []).length > 1;
+  const label = reloading ? 'RELOAD' : hud.frenzy ? 'FRENZY' : hud.fever ? 'FEVER' : WEAPON_LABEL[w];
+  let ammo;
+  if (w === 'tommy') {
+    const pct = hud.fever ? 100 : reloading ? hud.reloading * 100 : (hud.shells / max) * 100;
+    ammo = <span className="drum"><b style={{ width: pct + '%' }} /><em>{hud.fever ? '∞' : reloading ? '' : hud.shells}</em></span>;
+  } else {
+    const filled = i => hud.fever || (reloading ? i < Math.floor(hud.reloading * max + 0.0001) : i < hud.shells);
+    ammo = <span className="ss">{Array.from({ length: max }, (_, i) => (w === 'knife'
+      ? <span key={i} className={'kn' + (filled(i) ? ' on' : '')} />
+      : <Shell key={i} on={filled(i)} skin={SHELL_SKINS[hud.shellSkin]} />))}</span>;
+  }
+  const inner = (
+    <>
+      {many && <WeaponIcon w={w} />}
+      <span className="lab" style={reloading ? { color: 'var(--soft)' } : null}>{label}</span>
+      {ammo}
+      {hud.suggest && <span className="wp-hint">TAP: {WEAPON_LABEL[hud.suggest]}</span>}
+    </>
+  );
+  if (!many) return <div className="shells" aria-label={reloading ? 'Reloading' : `${hud.shells} of ${max} ${WEAPON_LABEL[w].toLowerCase()}`}>{inner}</div>;
+  return (
+    <button className={'shells wpn' + (hud.suggest ? ' nudge' : '')} onClick={onWeapon}
+      aria-label={`Weapon: ${WEAPON_LABEL[w]}, ${reloading ? 'reloading' : hud.shells + ' of ' + max}. Tap to switch.`}>
+      {inner}
+    </button>
+  );
+}
+
+export function BottomTray({ hud, onWeapon }) {
+  const low = hud.respect <= 30;
   return (
     <div className="tray">
       <div className="tin">
         <div className="row">
-          <div className="shells" aria-label={reloading ? 'Reloading' : `${hud.shells} of 3 shells`}>
-            <span className="lab" style={reloading ? { color: 'var(--soft)' } : null}>{reloading ? 'RELOAD' : hud.frenzy ? 'FRENZY' : hud.fever ? 'FEVER' : 'SHELLS'}</span>
-            <span className="ss">{[0, 1, 2].map(i => <Shell key={i} on={filled(i)} skin={SHELL_SKINS[hud.shellSkin]} />)}</span>
-          </div>
+          <WeaponSlot hud={hud} onWeapon={onWeapon} />
           <div className="rl" role="meter" aria-label="Respect" aria-valuemin={0} aria-valuemax={100} aria-valuenow={hud.respect}>
             <span className={'lab' + (low ? ' warn' : '')}>RESPECT {hud.respect}%</span>
             <i style={low ? { borderColor: '#FF4D4D' } : null}><b style={{ width: Math.max(0, Math.min(100, hud.respect)) + '%', background: low ? '#FF4D4D' : '#FFC83D' }} /></i>
@@ -208,6 +262,12 @@ export function GuideScreen({ onClose }) {
           {GUIDE().map(([k, n, d, p]) => (
             <div className="en" key={n}>{guideIcon(k)}<div><b>{n}</b><span>{d}</span></div><em>{p}</em></div>
           ))}
+        </div>
+        <div className="disp" style={{ fontSize: 13, color: 'var(--pink)' }}>WEAPONS · TAP THE WEAPON SLOT TO SWITCH</div>
+        <div className="pw">
+          <div><b>CRUMB SHOTGUN</b>3 shells, wide shot. Every level.</div>
+          <div><b>TOMMY GUN</b>From level 6. Hold to spray. Best on Swarm levels. Hits don't build your multiplier, misses are free. Hold too long and the geese scatter.</div>
+          <div><b>BUTTER KNIFE</b>From level 11. Thrown through every goose in its path. Best on Conga Line levels. Geese that see it coming dodge once.</div>
         </div>
         <div className="disp" style={{ fontSize: 13, color: 'var(--pink)' }}>POWER-UPS · WINGED GOLDEN CRUMBS</div>
         <div className="pw">
