@@ -2,6 +2,7 @@ import { RANKS, fmt } from '../game/save.js';
 import { TYPES, BOSSES } from '../game/types.js';
 import { SHELL_SKINS } from '../game/cosmetics.js';
 import { cfg } from '../game/settings.js';
+import { Credit } from './Credit.jsx';
 
 const gooseIcon = (fill, label) => (
   <svg role="img" aria-label={label} width="20" height="20" viewBox="0 0 26 26">
@@ -215,6 +216,7 @@ export function TitleScreen({ save, account, announcement, onPlay, onGuide, onMu
           <div className="bar"><b style={{ width: (nx ? Math.min(100, (save.life - RANKS[ri].min) / (nx.min - RANKS[ri].min) * 100) : 100) + '%' }} /></div>
         </div>
       </div>
+      <Credit />
     </section>
   );
 }
@@ -285,6 +287,7 @@ export function GuideScreen({ onClose }) {
         </div>
         <button className="btn" onClick={onClose}>GOT IT</button>
       </div>
+      <Credit />
     </section>
   );
 }
@@ -325,6 +328,7 @@ export function PauseScreen({ music, stats, onResume, onMusic, onQuit }) {
         <button className="btn alt" onClick={onMusic}>SOUND: {music ? 'ON' : 'OFF'}</button>
         <button className="btn alt" onClick={onQuit}>QUIT TO BLOCK</button>
       </div>
+      <Credit />
     </section>
   );
 }
@@ -387,6 +391,7 @@ export function SummaryScreen({ s, onNext, onHome }) {
           <button className="btn" onClick={onNext}>NEXT ROUND</button>
         </div>
       </div>
+      <Credit />
     </section>
   );
 }
@@ -432,6 +437,7 @@ export function OverScreen({ o, post, online, onLogin, onLeaderboard, onReplay, 
           <button className="btn" onClick={onReplay}>RUN IT BACK</button>
         </div>
       </div>
+      <Credit />
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fmt } from '../game/save.js';
+import { Credit } from './Credit.jsx';
 import {
   sendMagicLink, signInWithPassword, signUpWithPassword, sendPasswordReset,
   updatePassword, signOut, setDisplayName, getLeaderboard,
@@ -66,6 +67,7 @@ export function AccountScreen({ session, profile, recovery, onClose, onProfile, 
           <button className="btn" disabled={busy}>{busy ? 'SAVING…' : 'SAVE PASSWORD'}</button>
           <button type="button" className="btn alt" onClick={onClose}>CLOSE</button>
         </form>
+        <Credit />
       </section>
     );
   }
@@ -103,6 +105,7 @@ export function AccountScreen({ session, profile, recovery, onClose, onProfile, 
             <button className="btn" onClick={onClose}>BACK TO GAME</button>
           </div>
         </div>
+        <Credit />
       </section>
     );
   }
@@ -151,6 +154,7 @@ export function AccountScreen({ session, profile, recovery, onClose, onProfile, 
         )}
         <button className="btn alt" onClick={onClose}>PLAY AS GUEST</button>
       </div>
+      <Credit />
     </section>
   );
 }
@@ -246,6 +250,7 @@ export function LeaderboardScreen({ session, onClose, onLogin, crumbs, onCrumbs,
         {!session && <button className="btn alt" onClick={onLogin}>LOG IN TO GET ON THE BOARD</button>}
         <button className="btn" onClick={onClose}>BACK</button>
       </div>
+      <Credit />
     </section>
   );
 }

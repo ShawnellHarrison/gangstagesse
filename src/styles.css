@@ -288,3 +288,10 @@ input, textarea { -webkit-user-select: text; user-select: text; touch-action: au
 .kn { display: block; width: 8px; height: 24px; border-radius: 4px 4px 2px 2px; background: #3B3360; border: 1.5px solid #1A1633; }
 .kn.on { background: linear-gradient(#E5E9F0 0 62%, #C8A165 62%); }
 @media (prefers-reduced-motion: reduce) { .shells.wpn.nudge { animation: none; box-shadow: 0 0 0 4px rgba(255,79,163,.55); } }
+
+/* creator credit on every menu screen */
+.credit {
+  flex: none; margin-top: 12px; text-align: center; font-size: 12px; line-height: 1.4;
+  color: var(--soft); text-shadow: 0 1px 0 rgba(0,0,0,.6); opacity: .9;
+}
+.credit b { color: var(--gold); font-weight: 700; }

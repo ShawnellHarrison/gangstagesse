@@ -1,7 +1,7 @@
 {
   "name": "Gangta Geese",
   "short_name": "GangtaGeese",
-  "description": "Touch-screen arcade target shooter: blast juking, trash-talking cartoon geese.",
+  "description": "Free Duck Hunt style arcade shooter: blast juking, trash-talking cartoon geese. Created by Shawnell Harrison \u00b7 Harrison Family Ventures.",
   "start_url": "/",
   "scope": "/",
   "display": "fullscreen",
@@ -9,7 +9,21 @@
   "background_color": "#1A1633",
   "theme_color": "#1A1633",
   "icons": [
-    { "src": "/icon-512.webp", "sizes": "512x512", "type": "image/webp", "purpose": "any" },
-    { "src": "/icon-512.webp", "sizes": "512x512", "type": "image/webp", "purpose": "maskable" }
+    {
+      "src": "/icon-512.webp",
+      "sizes": "512x512",
+      "type": "image/webp",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.webp",
+      "sizes": "512x512",
+      "type": "image/webp",
+      "purpose": "maskable"
+    }
+  ],
+  "categories": [
+    "games",
+    "entertainment"
   ]
 }

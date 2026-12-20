@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fmt } from '../game/save.js';
+import { Credit } from './Credit.jsx';
 import { createCrosshair, drawCrosshair } from '../game/crosshair.js';
 import { THEMES } from '../game/scene.js';
 import { SLOT_OF, SHELL_SKINS, FX_COLORS } from '../game/cosmetics.js';
@@ -268,6 +269,7 @@ export function ShopScreen({ catalog, store, session, notice, onClose, onLogin, 
         </div>
         <button className="btn alt" onClick={onClose}>BACK TO THE BLOCK</button>
       </div>
+      <Credit />
     </section>
   );
 }
