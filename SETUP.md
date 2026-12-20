@@ -46,7 +46,7 @@ Magic links and password-reset emails send players back to your game, so Supabas
 address.
 
 1. **Authentication** > **URL Configuration**.
-2. Set **Site URL** to your live game address, for example `https://gangtageese.com`.
+2. Set **Site URL** to your live game address, for example `https://gangsta-geese.com`.
 3. Under **Redirect URLs**, add every address you play from: your live site, your Bolt preview
    address, and `http://localhost:5173` for local testing.
 
