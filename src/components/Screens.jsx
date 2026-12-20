@@ -283,6 +283,7 @@ export function GuideScreen({ onClose }) {
           Hit 6 of 10 to clear early rounds, 7 from round 5 and 8 from round 9; all 10 is Block Domination (+1,000).
           Streaks build your multiplier: 2x at a 2-hit streak, up to a <b style={{ color: 'var(--gold)' }}>{cfg().maxMultiplier}x</b> payday.
           Watch for <b style={{ color: 'var(--pink)' }}>Flock Rush</b> rounds: faster geese, no breathers.
+          From level 14, <b style={{ color: 'var(--pink)' }}>Bat Cave</b> levels drop bats on your lens. Shots that land on a bat just shoo it off, so aim around them. Every goose pays 1.5x.
           4 stages, 20 rounds.
         </div>
         <button className="btn" onClick={onClose}>GOT IT</button>

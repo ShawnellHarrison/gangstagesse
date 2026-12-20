@@ -17,6 +17,7 @@ export function levelKind(round) {
   if (round < 1 || round % 5 === 0) return null;
   if (round === 6 || (round >= 13 && round % 4 === 1)) return 'swarm'; // 6, 13, 17, 21 …
   if (round === 11 || (round >= 14 && round % 4 === 3)) return 'conga'; // 11, 19, 23 …
+  if (round >= 14 && round % 4 === 2) return 'bats'; // 14, 18, 22 … bats land on the lens
   return null;
 }
 export const BEST_FOR = { swarm: 'tommy', conga: 'knife' };

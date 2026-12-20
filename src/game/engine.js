@@ -51,7 +51,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     boss: null, buff: null, taunt: null, banner: null, stageName: '',
     flash: 0, shake: 0, killTimes: [], lastMulti: -9, now: 0, ambientT: 0,
     aim: null, rs: null, hudKey: '', raf: 0, last: performance.now(),
-    xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0, autoNextT: 0, summaryT: 0, duckLevel: false,
+    xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0, autoNextT: 0, summaryT: 0, duckLevel: false, bats: [], batT: 0,
     frenzy: false, revived: false, overKind: null, rain: [],
     shoutQ: [], shout: null,
     weapon: 'shotgun', ammo: {}, trigger: false, tommyT: 0, sprayT: 0, knives: [], knifeCd: 0, levelKind: null, reloadMax: 0,
@@ -331,7 +331,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     if (rankIdx(getSave().life) >= 4) e.rings.push({ x: g.x, y: g.y, t: 0 });
     sfx.honk(0, rankIdx(getSave().life) >= 2);
     if (loadout().voice === 'voice_808') sfx.drop808();
-    const p = Math.round(TYPES[g.type].pts * mult(e.streak) * (e.buff && e.buff.kind === 'fever' ? 2 : 1));
+    const p = Math.round(TYPES[g.type].pts * mult(e.streak) * (e.buff && e.buff.kind === 'fever' ? 2 : 1) * (e.levelKind === 'bats' ? BAT_BONUS : 1));
     addPts(p, g.x, g.y - 30 * e.S);
     e.rs.kills[g.type]++; e.rs.hits++;
     squadKill(g);
@@ -452,7 +452,97 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   // Everything a shot can hit at one point: geese (nearest, or all in range with Scatter), the yo
   // mama heckler, power-up carriers, the Bruiser and boss weak spots.
+  // ---------- Bat levels: bats land on the lens and block your view ----------
+  const BAT_BONUS = 1.5;
+  function spawnBat() {
+    const S = e.S, top = e.L.hudTop + 50 * S, bot = e.H - e.L.tray - 60 * S;
+    let tx = 0, ty = 0;
+    for (let k = 0; k < 8; k++) { // try not to stack on another bat
+      tx = rand(60 * S, e.W - 60 * S); ty = rand(top, top + (bot - top) * 0.8);
+      if (!e.bats.some(b => Math.hypot(b.tx - tx, b.ty - ty) < 120 * S)) break;
+    }
+    const fromLeft = Math.random() < 0.5;
+    const sx = fromLeft ? -80 * S : e.W + 80 * S, sy = rand(top, bot);
+    e.bats.push({ x: sx, y: sy, sx, sy, tx, ty, state: 'in', t: 0,
+      life: rand(4, 6.5), size: rand(110, 160) * S, seed: Math.random() * 6, rot: rand(-0.35, 0.35) });
+    sfx.woosh();
+  }
+  function updateBats(dt) {
+    if (e.levelKind === 'bats' && e.rs && !e.rs.done && !e.transitioning) {
+      e.batT -= dt;
+      const max = e.round >= 18 ? 3 : 2;
+      if (e.batT <= 0) { if (e.bats.filter(b => b.state !== 'out').length < max) spawnBat(); e.batT = rand(1.8, 3.2); }
+    }
+    e.bats.forEach(b => {
+      b.t += dt;
+      if (b.state === 'in') {
+        const k = Math.min(1, b.t / 0.55), ez = 1 - (1 - k) ** 3;
+        b.x = b.sx + (b.tx - b.sx) * ez; b.y = b.sy + (b.ty - b.sy) * ez - Math.sin(k * Math.PI) * 60 * e.S;
+        if (k >= 1) { b.state = 'stuck'; b.t = 0; e.shake = Math.max(e.shake, 0.08); sfx.clink(); }
+      } else if (b.state === 'stuck') {
+        b.x = b.tx + Math.sin(e.now * 1.3 + b.seed) * 3 * e.S; b.y = b.ty + Math.cos(e.now * 1.1 + b.seed) * 2 * e.S;
+        if (b.t > b.life) { b.state = 'out'; b.t = 0; }
+      } else {
+        b.y -= 520 * e.S * dt; b.x += (b.x < e.W / 2 ? -1 : 1) * 260 * e.S * dt;
+      }
+    });
+    e.bats = e.bats.filter(b => !(b.state === 'out' && (b.y < -150 * e.S || b.t > 2)));
+  }
+  function batAt(px, py) {
+    for (let i = e.bats.length - 1; i >= 0; i--) {
+      const b = e.bats[i];
+      if (b.state === 'out' || (b.state === 'in' && b.t < 0.3)) continue;
+      const dx = (px - b.x) / (b.size * 0.62), dy = (py - b.y) / (b.size * 0.4);
+      if (dx * dx + dy * dy <= 1) return b;
+    }
+    return null;
+  }
+  function shooBat(b) {
+    b.state = 'out'; b.t = 0;
+    sfx.clink(); sfx.woosh();
+    e.pops.push({ text: 'SHOO!', x: b.x, y: b.y - b.size * 0.3, t: 0, color: '#C9C3E6', size: 18 });
+  }
+  function drawBats() {
+    e.bats.forEach(b => {
+      const s = b.size, stuck = b.state === 'stuck';
+      ctx.save();
+      if (stuck) { // smudge on the lens around a landed bat
+        const gr = ctx.createRadialGradient(b.x, b.y, s * 0.2, b.x, b.y, s * 0.95);
+        gr.addColorStop(0, 'rgba(10,6,18,.45)'); gr.addColorStop(1, 'rgba(10,6,18,0)');
+        ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(b.x, b.y, s * 0.95, 0, 7); ctx.fill();
+      }
+      ctx.translate(b.x, b.y); ctx.rotate(b.rot);
+      const flap = stuck ? 0.15 + Math.sin(e.now * 2.5 + b.seed) * 0.08 : Math.sin(e.now * 26 + b.seed);
+      ctx.fillStyle = '#1A1222'; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.lineJoin = 'round';
+      [-1, 1].forEach(sd => {
+        const wy = -s * 0.32 * flap;
+        ctx.beginPath(); ctx.moveTo(sd * s * 0.08, -s * 0.06);
+        ctx.quadraticCurveTo(sd * s * 0.35, wy - s * 0.28, sd * s * 0.78, wy - s * 0.06);
+        ctx.quadraticCurveTo(sd * s * 0.66, wy + s * 0.16, sd * s * 0.52, wy + s * 0.1);
+        ctx.quadraticCurveTo(sd * s * 0.44, wy + s * 0.26, sd * s * 0.3, wy + s * 0.14);
+        ctx.quadraticCurveTo(sd * s * 0.2, wy + s * 0.26, sd * s * 0.06, s * 0.14);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = 'rgba(120,90,150,.5)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(sd * s * 0.1, -s * 0.04); ctx.lineTo(sd * s * 0.52, wy + s * 0.08);
+        ctx.moveTo(sd * s * 0.1, -s * 0.04); ctx.lineTo(sd * s * 0.3, wy + s * 0.12); ctx.stroke();
+        ctx.strokeStyle = INK; ctx.lineWidth = 3;
+      });
+      ctx.beginPath(); ctx.ellipse(0, s * 0.02, s * 0.14, s * 0.2, 0, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-s * 0.1, -s * 0.22); ctx.lineTo(-s * 0.07, -s * 0.38); ctx.lineTo(-s * 0.02, -s * 0.26);
+      ctx.lineTo(s * 0.02, -s * 0.26); ctx.lineTo(s * 0.07, -s * 0.38); ctx.lineTo(s * 0.1, -s * 0.22); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, -s * 0.18, s * 0.11, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#FF3B3B';
+      [-1, 1].forEach(sd => { ctx.beginPath(); ctx.arc(sd * s * 0.045, -s * 0.2, s * 0.024, 0, 7); ctx.fill(); });
+      ctx.fillStyle = '#F4F1E8';
+      [-1, 1].forEach(sd => { ctx.beginPath(); ctx.moveTo(sd * s * 0.03, -s * 0.12); ctx.lineTo(sd * s * 0.018, -s * 0.085); ctx.lineTo(sd * s * 0.006, -s * 0.12); ctx.fill(); });
+      ctx.restore();
+    });
+  }
+
   function strike(px, py, R, multi) {
+    // A bat on the lens soaks up the shot: it flaps off, nothing behind it gets hit.
+    const bat = batAt(px, py);
+    if (bat) { shooBat(bat); return { hit: 0, neutral: true, whiff: null }; }
     const near = [];
     e.geese.forEach(g => {
       if ((g.state === 'rise' || g.state === 'fly' || g.state === 'escape' || g.state === 'divert') && !g.ambient) {
@@ -819,6 +909,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     updateKnives(dt);
     e.tauntCd = Math.max(0, e.tauntCd - dt);
     if (e.mode === 'play') {
+      updateBats(dt);
       if (e.duckLevel && !e.taunt && e.tauntCd <= 0 && !e.transitioning && !(e.rs && e.rs.done)) showTaunt();
       if (e.bossT > 0) { e.bossT -= dt; if (e.bossT <= 0 && isBossRound() && !e.boss) spawnBoss(); }
       if (e.bruiserT > 0) { e.bruiserT -= dt; if (e.bruiserT <= 0 && !e.bruiser) spawnBruiser(); }
@@ -919,7 +1010,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       // Practice never ends: run the level back.
       if (e.rs) e.rs.done = true;
       e.respect = RESPECT_START; e.boss = null; e.bombs = [];
-      e.geese = []; e.pend = []; e.bubbles = []; e.bruiser = null; e.taunt = null;
+      e.geese = []; e.pend = []; e.bubbles = []; e.bruiser = null; e.taunt = null; e.bats = [];
       e.round = Math.max(0, e.round - 1);
       e.transitioning = true;
       e.banner = { text: 'RUN IT BACK', sub: 'FRENZY · PRACTICE MODE', t: 0, short: true };
@@ -1216,6 +1307,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         txt('JUST ROLLED UP', e.W / 2, e.H * 0.36 + 104 * e.S, 13, '#F4F1E8', -0.06, a);
       }
     }
+    if (e.bats.length) drawBats();
     if ((e.mode === 'play' || e.mode === 'countdown') && e.xh.visible) drawCrosshair(ctx, e.xh, e.now);
     if (e.mode === 'countdown') {
       const n = Math.ceil(e.cd / 0.4);
@@ -1266,7 +1358,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       if (wantTheme() !== e.themeName) rebuildLayers();
       e.rs = { kills: { hustler: 0, speedster: 0, armored: 0, enforcer: 0 }, armor: 0, juke: 0, multi: 0, perfect: 0, boss: 0, bruiser: 0, squads: 0, pts: 0, hits: 0, done: false, startLife: getSave().life };
       e.squads = {};
-      e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
+      e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null; e.bats = []; e.batT = 1.5;
       e.taunt = null; e.boss = null; e.buff = null; e.transitioning = false;
       refillAll(); e.missRun = 0; e.roundEndT = 0; e.bestMult = mult(e.streak);
       if (!e.frenzy) { const sv = getSave(); if (e.round > (sv.best || 0)) { sv.best = e.round; storeSave(sv); } }
@@ -1298,10 +1390,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       e.stageName = stageOf(e.round).name;
       e.crew = crewOf(e.round);
       e.banner = {
-        text: isBossRound() ? 'BOSS WAVE' : e.duckLevel ? 'DUCK HUNT!' : e.levelKind === 'swarm' ? (e.round === WEAPONS.tommy.unlock ? 'TOMMY TIME!' : 'SWARM!') : e.levelKind === 'conga' ? 'CONGA LINE!' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
+        text: isBossRound() ? 'BOSS WAVE' : e.duckLevel ? 'DUCK HUNT!' : e.levelKind === 'bats' ? 'BAT CAVE!' : e.levelKind === 'swarm' ? (e.round === WEAPONS.tommy.unlock ? 'TOMMY TIME!' : 'SWARM!') : e.levelKind === 'conga' ? 'CONGA LINE!' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
         sub: isBossRound() ? bb.name
           : e.levelKind === 'swarm' ? (e.round === WEAPONS.tommy.unlock ? 'TOMMY GUN UNLOCKED · HOLD TO SPRAY' : 'BEST PICK: TOMMY GUN · HOLD TO SPRAY')
           : e.levelKind === 'conga' ? (e.round === WEAPONS.knife.unlock ? 'BUTTER KNIFE UNLOCKED · ONE THROW, WHOLE LINE' : 'BEST PICK: BUTTER KNIFE · LINE THEM UP')
+          : e.levelKind === 'bats' ? 'BATS ON THE LENS · AIM AROUND THEM · 1.5X POINTS'
           : e.duckLevel ? 'THE HECKLER IS OUT · HIT HIM BEFORE HE DUCKS · +' + fmt(cfg().points.heckler * 2)
           : e.rushRound ? 'THEY SMELL CRUMBS — MOVE FAST'
           : e.round % 3 === 0 ? 'BRUISER INBOUND · +' + fmt(cfg().points.bruiser)
@@ -1326,7 +1419,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         storeSave(save);
       }
       e.bossT = 0; e.bruiserT = 0; e.taunt = null;
-      e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
+      e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null; e.bats = []; e.batT = 1.5;
       e.boss = null; e.taunt = null; e.banner = null; e.buff = null; e.overWhy = null; e.autoNextT = 0; e.summaryT = 0; e.transitioning = false;
       mode('title');
     },
