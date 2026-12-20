@@ -6,6 +6,23 @@ import { TYPES, BOSSES, STAGES, BARKS, POWERUPS, STAGE_LIST, stageOf, pickType, 
 import { XH_STYLES, createCrosshair, triggerCrosshairShot, updateCrosshair, drawCrosshair } from './crosshair.js';
 import { cfg } from './settings.js';
 import { crewOf } from './crews.js';
+
+const TAUNT_SIDES = ['bottomRight', 'bottomLeft', 'left', 'right', 'top'];
+// Yo mama jokes from the heckler goose (PG, all about geese, bread and bad aim)
+const YO_MAMA = [
+  'YO MAMA SO SLOW, A PIGEON LAPPED HER!',
+  'YO MAMA SO BROKE, SHE PAYS IN CRUMBS!',
+  'YO MAMA AIM SO BAD, SHE MISSED THE WHOLE POND!',
+  'YO MAMA SO OLD, SHE HONKED AT DINOSAURS!',
+  'YO MAMA SO CHEAP, SHE RE-GIFTS STALE BREAD!',
+  'YO MAMA SO LOST, SHE FLEW SOUTH FOR THE SUMMER!',
+  'YO MAMA SO LOUD, THE GEESE FILED A NOISE COMPLAINT!',
+  'YO MAMA SHOOTS LIKE YOU. AND THAT AIN\'T A COMPLIMENT!',
+  'WHATEVER, MAN. YO MAMA!',
+  'YO MAMA! THAT\'S IT. THAT\'S THE JOKE.',
+  'YO MAMA SO SLOW, SHE NEEDS A SECOND CHANCE AT HER FIRST CHANCE!',
+  'YO MAMA SO SHORT, SHE GOT BEAT UP BY A DUCKLING!',
+];
 import { loadout, shellSkin, FX_COLORS, TRASH_TALK } from './cosmetics.js';
 
 // Block Shop arenas re-skin the backdrop (looks only).
@@ -337,7 +354,13 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   function showTaunt(force) {
     if (!e.taunt && (force || e.tauntCd <= 0)) {
       e.tauntCd = 5;
-      e.taunt = { t: 0, dur: 2.1, line: loadout().voice === 'voice_trash' && Math.random() < 0.75 ? pick(TRASH_TALK) : pick(BARKS.taunt) };
+      // pops out from a different side every time, and sometimes it's a yo mama joke
+      const sides = TAUNT_SIDES.filter(s => s !== e.lastTauntSide);
+      const side = pick(sides); e.lastTauntSide = side;
+      const yoMama = Math.random() < 0.35;
+      const line = yoMama ? pick(YO_MAMA)
+        : loadout().voice === 'voice_trash' && Math.random() < 0.75 ? pick(TRASH_TALK) : pick(BARKS.taunt);
+      e.taunt = { t: 0, dur: yoMama ? 3.2 : 2.1, line, side, slot: Math.random() };
       sfx.laugh(); sfx.bark('taunt');
     }
   }
@@ -735,19 +758,38 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     if (lw) { ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.stroke(); }
   }
 
+  // Speech bubble. cy is the bubble's bottom edge; long lines wrap to two lines and shrink to fit.
   function comic(text, cx, cy, ax, ay, scale = 1) {
     ctx.save();
-    ctx.font = `${Math.round(20 * e.S * scale)}px Bangers, Bungee, Impact, sans-serif`;
-    const w = ctx.measureText(text).width + 24 * e.S * scale, h = 34 * e.S * scale;
+    let size = 20 * e.S * scale;
+    ctx.font = `${Math.round(size)}px Bangers, Bungee, Impact, sans-serif`;
+    const maxW = e.W - 16;
+    let lines = [text];
+    if (ctx.measureText(text).width + 24 * e.S * scale > maxW) {
+      const words = text.split(' ');
+      let best = null;
+      for (let i = 1; i < words.length; i++) {
+        const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ');
+        const wMax = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
+        if (!best || wMax < best.w) best = { w: wMax, lines: [a, b] };
+      }
+      if (best) lines = best.lines;
+    }
+    let tw = Math.max(...lines.map(l => ctx.measureText(l).width));
+    if (tw + 24 * e.S * scale > maxW) { size *= (maxW - 24 * e.S * scale) / tw; ctx.font = `${Math.round(size)}px Bangers, Bungee, Impact, sans-serif`; tw = Math.max(...lines.map(l => ctx.measureText(l).width)); }
+    const lh = size * 1.12;
+    const w = tw + 24 * e.S * scale, h = lh * lines.length + 12 * e.S * scale;
     cx = Math.max(w / 2 + 6, Math.min(e.W - w / 2 - 6, cx));
-    cy = Math.max(e.L.hudTop + h + 6, cy);
+    cy = Math.max(e.L.hudTop + h + 6, Math.min(e.H - e.L.tray - 4, cy));
+    const below = ay < cy - h; // speaker is above the bubble: tail goes up
+    const edge = below ? cy - h + 2 : cy - 2;
     ctx.fillStyle = '#FFE14D'; ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.lineJoin = 'round';
     const tx = Math.max(cx - w / 2 + 14 * e.S, Math.min(cx + w / 2 - 14 * e.S, ax));
-    ctx.beginPath(); ctx.moveTo(tx - 9 * e.S, cy - 2); ctx.lineTo(ax, ay); ctx.lineTo(tx + 6 * e.S, cy - 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tx - 9 * e.S, edge); ctx.lineTo(ax, ay); ctx.lineTo(tx + 6 * e.S, edge); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.roundRect(cx - w / 2, cy - h, w, h, 10 * e.S); ctx.fill(); ctx.stroke();
-    ctx.fillRect(tx - 7 * e.S, cy - 5, 12 * e.S, 5);
+    ctx.fillRect(tx - 7 * e.S, below ? edge : edge - 3, 12 * e.S, 5);
     ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(text, cx, cy - h / 2 + 1);
+    lines.forEach((l, i) => ctx.fillText(l, cx, cy - h + 6 * e.S * scale + lh * (i + 0.5) + 1));
     ctx.restore();
   }
 
