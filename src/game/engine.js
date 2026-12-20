@@ -51,7 +51,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     boss: null, buff: null, taunt: null, banner: null, stageName: '',
     flash: 0, shake: 0, killTimes: [], lastMulti: -9, now: 0, ambientT: 0,
     aim: null, rs: null, hudKey: '', raf: 0, last: performance.now(),
-    xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0, autoNextT: 0,
+    xh: createCrosshair('default'), cd: 0, bossT: 0, bruiserT: 0, tauntCd: 0, autoNextT: 0, summaryT: 0, duckLevel: false,
     frenzy: false, revived: false, overKind: null, rain: [],
     shoutQ: [], shout: null,
     weapon: 'shotgun', ammo: {}, trigger: false, tommyT: 0, sprayT: 0, knives: [], knifeCd: 0, levelKind: null, reloadMax: 0,
@@ -374,16 +374,17 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
 
   function showTaunt(force) {
     if (!e.taunt && (force || e.tauntCd <= 0)) {
-      e.tauntCd = 5;
+      e.tauntCd = e.duckLevel ? 3.2 : 5;
       // pops out from a different side every time, and sometimes it's a yo mama joke
       const sides = TAUNT_SIDES.filter(s => s !== e.lastTauntSide);
       const side = pick(sides); e.lastTauntSide = side;
-      const yoMama = Math.random() < (e.round >= cfg().hecklerFromLevel ? 0.5 : 0.35);
+      const yoMama = e.duckLevel || Math.random() < (e.round >= cfg().hecklerFromLevel ? 0.5 : 0.35);
       const line = yoMama ? pick(YO_MAMA)
         : loadout().voice === 'voice_trash' && Math.random() < 0.75 ? pick(TRASH_TALK) : pick(BARKS.taunt);
       // later levels: the yo mama heckler can be shot for big bonus points (hard: small target, he ducks)
-      const bounty = yoMama && e.round >= cfg().hecklerFromLevel && e.mode === 'play' && !isBossRound();
-      e.taunt = { t: 0, dur: yoMama ? (bounty ? 3.6 : 3.2) : 2.1, line, side, slot: Math.random(), bounty };
+      const bounty = yoMama && (e.duckLevel || e.round >= cfg().hecklerFromLevel) && e.mode === 'play' && !isBossRound();
+      // Duck Hunt level: he only shows his head for a short window, so you have to be quick.
+      e.taunt = { t: 0, dur: e.duckLevel ? 2.5 : yoMama ? (bounty ? 3.6 : 3.2) : 2.1, line, side, slot: Math.random(), bounty };
       if (bounty) sfx.bark('taunt');
       sfx.laugh(); sfx.bark('taunt');
     }
@@ -408,15 +409,18 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
   }
 
   // ---------- firing ----------
+  // Heckler is worth double on the Duck Hunt level.
+  const hecklerPts = () => cfg().points.heckler * (e.duckLevel ? 2 : 1);
   // Shot the yo mama heckler: big bonus, scaled by the streak multiplier.
   function hitHeckler(tz) {
     tz.hit = true;
     e.streak++; e.bestMult = Math.max(e.bestMult || 1, mult(e.streak));
-    const pts = Math.round(cfg().points.heckler * mult(e.streak));
+    const pts = Math.round(hecklerPts() * mult(e.streak));
     e.score += pts; if (e.rs) e.rs.pts += pts;
     const { x, y } = tz.head;
     e.pops.push({ text: '+' + pts.toLocaleString(), x, y: y - 30 * e.S, t: 0, color: '#FFE14D', size: 34 });
-    e.pops.push({ text: 'MAMA DEFENDED!', x, y: y + 10 * e.S, t: 0, color: '#FF4FA3', size: 22 });
+    e.pops.push({ text: e.duckLevel ? 'DUCK BUSTED!' : 'MAMA DEFENDED!', x, y: y + 10 * e.S, t: 0, color: '#FF4FA3', size: 22 });
+    if (e.rs) e.rs.ducks = (e.rs.ducks || 0) + 1;
     for (let i = 0; i < 22; i++) e.parts.push({ k: 'feather', x, y, vx: rand(-260, 260) * e.S, vy: rand(-300, 60) * e.S, t: 0, life: rand(0.8, 1.4), r: rand(0, 6) });
     for (let i = 0; i < 10; i++) e.parts.push({ k: 'gold', x, y, vx: rand(-200, 200) * e.S, vy: rand(-260, -60) * e.S, t: 0, life: 0.9 });
     e.rings.push({ x, y, t: 0 });
@@ -815,6 +819,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     updateKnives(dt);
     e.tauntCd = Math.max(0, e.tauntCd - dt);
     if (e.mode === 'play') {
+      if (e.duckLevel && !e.taunt && e.tauntCd <= 0 && !e.transitioning && !(e.rs && e.rs.done)) showTaunt();
       if (e.bossT > 0) { e.bossT -= dt; if (e.bossT <= 0 && isBossRound() && !e.boss) spawnBoss(); }
       if (e.bruiserT > 0) { e.bruiserT -= dt; if (e.bruiserT <= 0 && !e.bruiser) spawnBruiser(); }
     }
@@ -869,6 +874,10 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         }
       }
     }
+    if (e.summaryT > 0) {
+      e.summaryT -= dt;
+      if (e.summaryT <= 0) { e.summaryT = 0; mode('summary'); return; }
+    }
     if (e.autoNextT > 0) {
       e.autoNextT -= dt;
       if (e.autoNextT <= 0) { e.autoNextT = 0; publicApi.nextRound(); }
@@ -896,9 +905,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     e.banner = {
       text: bossR ? 'BOSS DOWN' : stageDone ? 'STAGE CLEARED' : 'LEVEL ' + (e.round + 1),
       sub: 'LEVEL ' + (e.round + 1) + ' · MORE GEESE · MORE CHAOS',
-      t: 0, life: 2.5, short: true,
+      t: 0, life: 1.6, short: true,
     };
-    e.autoNextT = 2.5;
+    // Short victory banner, then the Level Clear screen (stats + NEXT LEVEL button).
+    // Frenzy practice keeps rolling straight into the next level.
+    if (e.frenzy) e.autoNextT = 2.5; else e.summaryT = 1.6;
   }
 
   const bOf = r => BOSSES[Math.min(BOSSES.length - 1, (r / 5 - 1) | 0)];
@@ -1151,7 +1162,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     if (e.taunt) {
       const pos = drawTauntGoose(ctx, e.taunt, e.W, e.H, e.S, e.L, e.now);
       const tz = e.taunt;
-      tz.head = { x: pos.hx, y: pos.hy, r: pos.hr * 0.7, out: pos.p > 0.85 && pos.dodge < 0.5 };
+      // smaller hit circle on the Duck Hunt level
+      tz.head = { x: pos.hx, y: pos.hy, r: pos.hr * (e.duckLevel ? 0.5 : 0.7), out: pos.p > 0.85 && pos.dodge < 0.5 };
       if (tz.bounty && !tz.hit) {
         // pulsing red target on his head + price tag, so players know he's worth shooting
         const pulse = 0.5 + 0.5 * Math.sin(e.now * 12);
@@ -1166,7 +1178,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => { ctx.moveTo(pos.hx + dx * pos.hr * 0.6, pos.hy + dy * pos.hr * 0.6); ctx.lineTo(pos.hx + dx * pos.hr * 1.4, pos.hy + dy * pos.hr * 1.4); });
         ctx.stroke();
         ctx.restore();
-        if (pos.p > 0.6) txt('HIT HIM! +' + Math.round(cfg().points.heckler * mult(e.streak + 1)).toLocaleString(), pos.tagX, pos.tagY, 17 + pulse * 2, '#FF5A5A', -0.06, 1);
+        if (pos.p > 0.6) txt('HIT HIM! +' + Math.round(hecklerPts() * mult(e.streak + 1)).toLocaleString(), pos.tagX, pos.tagY, 17 + pulse * 2, '#FF5A5A', -0.06, 1);
       }
       if (pos.p > 0.6) comic(e.taunt.line, pos.x, pos.y, pos.ax, pos.ay, 1.15);
     }
@@ -1250,7 +1262,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
     },
     nextRound() {
       e.round++;
-      e.autoNextT = 0; e.transitioning = false;
+      e.autoNextT = 0; e.summaryT = 0; e.transitioning = false;
       if (wantTheme() !== e.themeName) rebuildLayers();
       e.rs = { kills: { hustler: 0, speedster: 0, armored: 0, enforcer: 0 }, armor: 0, juke: 0, multi: 0, perfect: 0, boss: 0, bruiser: 0, squads: 0, pts: 0, hits: 0, done: false, startLife: getSave().life };
       e.squads = {};
@@ -1259,6 +1271,8 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       refillAll(); e.missRun = 0; e.roundEndT = 0; e.bestMult = mult(e.streak);
       if (!e.frenzy) { const sv = getSave(); if (e.round > (sv.best || 0)) { sv.best = e.round; storeSave(sv); } }
       e.levelKind = levelKind(e.round);
+      e.duckLevel = !e.levelKind && !isBossRound() && e.round === cfg().duckLevel;
+      e.tauntCd = e.duckLevel ? 2.5 : e.tauntCd;
       // first swarm / conga level hands you the weapon built for it
       const intro = (e.round === WEAPONS.tommy.unlock && e.levelKind === 'swarm') || (e.round === WEAPONS.knife.unlock && e.levelKind === 'conga');
       if (intro) setWeapon(BEST_FOR[e.levelKind]);
@@ -1284,10 +1298,11 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       e.stageName = stageOf(e.round).name;
       e.crew = crewOf(e.round);
       e.banner = {
-        text: isBossRound() ? 'BOSS WAVE' : e.levelKind === 'swarm' ? (e.round === WEAPONS.tommy.unlock ? 'TOMMY TIME!' : 'SWARM!') : e.levelKind === 'conga' ? 'CONGA LINE!' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
+        text: isBossRound() ? 'BOSS WAVE' : e.duckLevel ? 'DUCK HUNT!' : e.levelKind === 'swarm' ? (e.round === WEAPONS.tommy.unlock ? 'TOMMY TIME!' : 'SWARM!') : e.levelKind === 'conga' ? 'CONGA LINE!' : e.rushRound ? 'FLOCK RUSH!' : e.round % 3 === 0 ? 'BOUNTY ROUND' : 'LEVEL ' + e.round,
         sub: isBossRound() ? bb.name
           : e.levelKind === 'swarm' ? (e.round === WEAPONS.tommy.unlock ? 'TOMMY GUN UNLOCKED · HOLD TO SPRAY' : 'BEST PICK: TOMMY GUN · HOLD TO SPRAY')
           : e.levelKind === 'conga' ? (e.round === WEAPONS.knife.unlock ? 'BUTTER KNIFE UNLOCKED · ONE THROW, WHOLE LINE' : 'BEST PICK: BUTTER KNIFE · LINE THEM UP')
+          : e.duckLevel ? 'THE HECKLER IS OUT · HIT HIM BEFORE HE DUCKS · +' + fmt(cfg().points.heckler * 2)
           : e.rushRound ? 'THEY SMELL CRUMBS — MOVE FAST'
           : e.round % 3 === 0 ? 'BRUISER INBOUND · +' + fmt(cfg().points.bruiser)
           : e.round === stageOf(e.round).from ? stageOf(e.round).name + ' · ' + stageOf(e.round).tag
@@ -1312,7 +1327,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
       }
       e.bossT = 0; e.bruiserT = 0; e.taunt = null;
       e.geese = []; e.pend = []; e.carriers = []; e.bombs = []; e.smokes = []; e.bubbles = []; e.bruiser = null;
-      e.boss = null; e.taunt = null; e.banner = null; e.buff = null; e.overWhy = null; e.autoNextT = 0; e.transitioning = false;
+      e.boss = null; e.taunt = null; e.banner = null; e.buff = null; e.overWhy = null; e.autoNextT = 0; e.summaryT = 0; e.transitioning = false;
       mode('title');
     },
     fire,
@@ -1359,7 +1374,7 @@ export function createEngine({ canvas, getSave, setSave, onHud, onScreen }) {
         base += p;
         if (c || (t === 'armored' && e.rs.armor) || (!bossR && t === 'hustler')) rows.push([TYPES[t].name, c, p]);
       });
-      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Squad wipe', e.rs.squads, 2500], ['Bruiser bounty', e.rs.bruiser, cfg().points.bruiser], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts]]
+      [['Juke Intercept', e.rs.juke, 150], ['Double / Triple Tap-Out', e.rs.multi, 200], ['Squad wipe', e.rs.squads, 2500], ['Bruiser bounty', e.rs.bruiser, cfg().points.bruiser], ['Block Domination', e.rs.perfect, 1000], ['Boss takedown', e.rs.boss, TYPES.boss.pts], ['Heckler busted', e.rs.ducks || 0, hecklerPts()]]
         .forEach(([n, c, v]) => { if (c) { rows.push([n, c, c * v]); base += c * v; } });
       const heat = Math.max(0, e.rs.pts - base);
       if (heat > 0) rows.push(['Street Heat & fever bonus', e.bestMult.toFixed(1) + 'x', heat]);
